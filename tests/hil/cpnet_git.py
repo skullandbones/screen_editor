@@ -3017,6 +3017,7 @@ class CpnetGitService:
                 if pos + dlen > len(data):
                     return bytes([GIT_ERR_BAD_CMD])
                 raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
+                pos += dlen
                 norm_du = normalize_drive_du(raw_du)
                 if norm_du is None:
                     st.out_buf = (

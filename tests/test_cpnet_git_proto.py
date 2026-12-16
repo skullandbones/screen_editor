@@ -1460,6 +1460,49 @@ def run_tests() -> bool:
         print("[+] Step 16: Batched FNC_GIT_HASH and post-sync cache reuse "
               "verified.", flush=True)
 
+        # ---- Step 17: FNC_GIT_CLONE --DRIVE J0: + --MAX-KB 0 Parsing ----
+        print("[*] Step 17: Testing FNC_GIT_CLONE drive + max_kb=0 "
+              "parsing...", flush=True)
+        from tests.hil.cpnet_git import CLONE_MAP_NAMES, FNC_GIT_CLONE
+        url17 = b"https://127.0.0.1:1/never.git"
+        r_u17 = git_srv.handle_payload(
+            sid, FNC_GIT_CLONE, bytes([sess9, 0, 0x01]) + url17
+        )
+        if not r_u17 or r_u17[0] != GIT_OK:
+            print(f"[-] Step 17: URL upload failed. Buffer: {repr(r_u17)}",
+                  flush=True)
+            return False
+        # sub=1: [sess, 1, flags, depth, tlen, tag, nlen=0, slen, subdir,
+        #         dlen=3, "J0:", max_kb_lo=0, max_kb_hi=0]
+        c_pl = (
+            bytes([sess9, 1, CLONE_MAP_NAMES, 1, 5])
+            + b"MKB17"
+            + bytes([0, 3])
+            + b"src"
+            + bytes([3])
+            + b"J0:"
+            + bytes([0, 0])
+        )
+        r_c17 = git_srv.handle_payload(sid, FNC_GIT_CLONE, c_pl)
+        if not r_c17 or r_c17[0] != GIT_OK:
+            print(f"[-] Step 17: Clone start failed. Buffer: {repr(r_c17)}",
+                  flush=True)
+            return False
+        jid17 = r_c17[1]
+        job17 = git_srv._get_client(sid).clone_jobs.get(jid17)
+        if job17 is None or job17.drive != "J0:" or job17.max_file_kb != 0:
+            got_drv = getattr(job17, "drive", None)
+            got_mkb = getattr(job17, "max_file_kb", None)
+            print(f"[-] Step 17: Bad drive/max_kb: drive={got_drv!r} "
+                  f"max_kb={got_mkb!r}", flush=True)
+            return False
+        # Cancel background clone thread cleanly
+        git_srv.handle_payload(
+            sid, FNC_GIT_CLONE, bytes([sess9, 3, jid17])
+        )
+        print("[+] Step 17: FNC_GIT_CLONE --DRIVE J0: + --MAX-KB 0 verified.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
