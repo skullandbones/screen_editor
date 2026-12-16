@@ -7,6 +7,7 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_ver.h"
 
 #ifdef __CPM__
 #define AR_BUF_SZ  512
@@ -219,6 +220,17 @@ static int cmd_list_or_extract(const char *lib_path, int do_extract)
 static int run_czar(int argc, char **argv)
 {
     char op;
+    if (argc >= 1 && (cz_b_stricmp(argv[0], "-v") == 0 ||
+                      cz_b_stricmp(argv[0], "--version") == 0)) {
+#ifdef __CPM__
+        cz_con_puts("SEZAR.COM ");
+#else
+        cz_con_puts("sezar ");
+#endif
+        cz_con_puts(SECZ80_VER_STR);
+        cz_con_putc('\n');
+        return 0;
+    }
     if (argc < 2) {
         cz_con_puts("Usage: SEZAR r|t|x LIB.LIB [MOD1.OBJ ...]\n");
         return 1;

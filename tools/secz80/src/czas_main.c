@@ -5,6 +5,7 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_ver.h"
 
 #ifdef __CPM__
 #define AS_MAX_SYMS   320
@@ -1709,6 +1710,17 @@ static int run_sezas(int argc, char **argv)
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+#ifdef __CPM__
+                cz_con_puts("SEZAS.COM ");
+#else
+                cz_con_puts("sezas ");
+#endif
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_stricmp(a, "-b") == 0) s_flat_bin = 1;
             else if (cz_b_stricmp(a, "-o") == 0 && i + 1 < argc) {
                 out_p = argv[++i];

@@ -15,6 +15,7 @@
 
 #define CZ_IO_ONLY
 #include "cz80_defs.h"
+#include "cz80_ver.h"
 
 unsigned int  g_err_count = 0;
 unsigned int  g_cur_line = 1;
@@ -2407,6 +2408,15 @@ int main(void)
     g_inc_dir[0] = 0;
     s_opt2 = 0;
     argc = parse_cpm_cmdline();
+    if (argc > 0 && (cz_strcmp(s_argv[0], "-V") == 0 ||
+                     cz_strcmp(s_argv[0], "-v") == 0 ||
+                     cz_strcmp(s_argv[0], "--VERSION") == 0 ||
+                     cz_strcmp(s_argv[0], "--version") == 0)) {
+        io_info("SEZOPT.COM ");
+        io_info(SECZ80_VER_STR);
+        io_info("\n");
+        return 0;
+    }
     if (argc > 0 && (cz_strcmp(s_argv[0], "-O2") == 0 ||
                      cz_strcmp(s_argv[0], "-o2") == 0)) {
         s_opt2 = 1;
@@ -2431,6 +2441,15 @@ int main(int argc, char **argv)
     int ai = 1;
     g_inc_dir[0] = 0;
     s_opt2 = 0;
+    if (argc > 1 && (cz_strcmp(argv[1], "-V") == 0 ||
+                     cz_strcmp(argv[1], "-v") == 0 ||
+                     cz_strcmp(argv[1], "--version") == 0 ||
+                     cz_strcmp(argv[1], "--VERSION") == 0)) {
+        io_info("sezopt ");
+        io_info(SECZ80_VER_STR);
+        io_info("\n");
+        return 0;
+    }
     if (argc > 1 && (cz_strcmp(argv[1], "-O2") == 0 ||
                      cz_strcmp(argv[1], "-o2") == 0)) {
         s_opt2 = 1;

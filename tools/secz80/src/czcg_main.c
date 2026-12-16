@@ -16,6 +16,7 @@
 
 #include "cz80_obj.h"
 #include "cz80_ir.h"
+#include "cz80_ver.h"
 
 /* Runtime helper bitmask 1 (16-bit + core I/O) */
 #define RT_MUL16        0x0001
@@ -3760,7 +3761,16 @@ int main(void)
 
     for (i = 0; i < ac; i++) {
         const char *a = s_av[i];
-        if (a[0] == '-') continue;
+        if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-V") == 0 ||
+                cz_b_stricmp(a, "--VERSION") == 0) {
+                cz_con_puts("SEZCG.COM ");
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
+            continue;
+        }
         if (!in_p) in_p = a;
         else if (!out_p) out_p = a;
     }
@@ -3789,6 +3799,13 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+                cz_con_puts("sezcg ");
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_strcmp(a, "-o") == 0 && i + 1 < argc) out_p = argv[++i];
             continue;
         }
