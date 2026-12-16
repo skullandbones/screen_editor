@@ -6,6 +6,7 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_ver.h"
 
 #ifdef __CPM__
 #include <cpm.h>
@@ -135,6 +136,13 @@ int main(void)
     for (i = 0; i < ac; i++) {
         const char *a = s_av[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-V") == 0 ||
+                cz_b_stricmp(a, "--VERSION") == 0) {
+                cz_con_puts("SECZ80.COM ");
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_stricmp(a, "-O0") == 0) opt_lvl = 0;
             else if (cz_b_stricmp(a, "-O1") == 0 ||
                      cz_b_stricmp(a, "-Os") == 0) opt_lvl = 1;
@@ -369,6 +377,13 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+                cz_con_puts("sezcc ");
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_stricmp(a, "-O0") == 0) opt_lvl = 0;
             else if (cz_b_stricmp(a, "-O1") == 0 ||
                      cz_b_stricmp(a, "-Os") == 0) opt_lvl = 1;

@@ -8,6 +8,7 @@
 #define P1_NEED_PARSE
 #define P1_NEED_MAIN
 #include "cz80_p1.h"
+#include "cz80_ver.h"
 
 unsigned char g_cpu_z180 = 0;
 unsigned char g_preserve_ccp = 1;
@@ -133,6 +134,13 @@ int main(void)
         const char *a = s_argv[i];
         if (a[0] == '-') {
             const char *f = a + 1;
+            if (cz_b_stricmp(a, "-V") == 0 ||
+                cz_b_stricmp(a, "--VERSION") == 0) {
+                p1_info("SEZP1.COM ");
+                p1_info(SECZ80_VER_STR);
+                p1_info("\n");
+                return 0;
+            }
             if (*f == 'M' || *f == 'm') f++;
             if (cz_b_stricmp(f, "Z180") == 0) g_cpu_z180 = 1;
             else if (cz_b_stricmp(f, "Z80") == 0) g_cpu_z180 = 0;
@@ -185,6 +193,13 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+                p1_info("sezp1 ");
+                p1_info(SECZ80_VER_STR);
+                p1_info("\n");
+                return 0;
+            }
             if (cz_b_stricmp(a, "-mz180") == 0 ||
                 cz_b_stricmp(a, "-z180") == 0) g_cpu_z180 = 1;
             else if (cz_b_stricmp(a, "-mz80") == 0 ||

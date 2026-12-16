@@ -6,6 +6,7 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_ver.h"
 
 #ifdef __CPM__
 #define CPP_MAX_MACS    384
@@ -1094,6 +1095,17 @@ static int run_sezcpp(int argc, char **argv)
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+#ifdef __CPM__
+                cz_con_puts("SEZCPP.COM ");
+#else
+                cz_con_puts("sezcpp ");
+#endif
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_stricmp(a, "-mz180") == 0 ||
                 cz_b_stricmp(a, "-z180") == 0) z180 = 1;
             else if (cz_b_stricmp(a, "-mz80") == 0 ||

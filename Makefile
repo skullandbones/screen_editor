@@ -676,17 +676,19 @@ CRC32.COM: tools/crc32_cpm/crc32.asm
 	@echo "==> Assembling CRC32.COM (CP/M fast CRC32 scanner)..."
 	$(Z80ASM) -b -o=CRC32.COM tools/crc32_cpm/crc32.asm
 
-SEZOPT_HDRS = tools/secz80/src/cz80_defs.h
+CZVER_HDR   = tools/secz80/src/cz80_ver.h
+SEZOPT_HDRS = tools/secz80/src/cz80_defs.h $(CZVER_HDR)
 SEZP1_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
-	tools/secz80/src/cz80_p1.h
+	tools/secz80/src/cz80_p1.h $(CZVER_HDR)
 SEZP1_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czp1_io.c \
 	tools/secz80/src/czp1_lex.c tools/secz80/src/czp1_expr.c \
 	tools/secz80/src/czp1_stmt.c tools/secz80/src/czp1_main.c
-SEZCG_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h
+SEZCG_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
+	$(CZVER_HDR)
 SEZCG_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czcg_main.c
 
 SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/czopt_main.c
-CZOBJ_HDR  = tools/secz80/src/cz80_obj.h
+CZOBJ_HDR  = tools/secz80/src/cz80_obj.h $(CZVER_HDR)
 CZBIO_SRC  = tools/secz80/src/cz80_bio.c
 SEZCPP_SRCS = $(CZBIO_SRC) tools/secz80/src/czcpp_main.c
 SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/czas_main.c
@@ -711,12 +713,17 @@ CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
 CZ_FLT_SRCS = $(sort $(wildcard tools/secz80/libfloat/*.c))
 CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
+$(CZVER_HDR): tools/secz80/SECZ80_VERSION tools/secz80/gen_secz80_version.py
+	@python3 tools/secz80/gen_secz80_version.py
+
 .PHONY: secz80 sec-secz80 secz80-dist test-secz80
-secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
-	sezopt SEZOPT.COM sezas SEZAS.COM \
-	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
-	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
-	tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
+secz80:
+	@python3 tools/secz80/gen_secz80_version.py
+	@$(MAKE) sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
+		sezopt SEZOPT.COM sezas SEZAS.COM \
+		sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
+		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
+		tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
 
 sec-secz80: secz80
 	@echo "==> Compiling SEC.COM with SECZ80 toolchain..."
@@ -1187,6 +1194,6 @@ clean:
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
 		plugins/*.lst plugins/*.sym plugins/*.so \
 		plugins/plugin_versions.h plugins/plugin_versions.inc \
-		src/include/se_version.inc \
+		src/include/se_version.inc tools/secz80/src/cz80_ver.h \
 		ports/perl/lib/se_plugin_bridge.so
 	rm -rf plugins/ver_gen

@@ -5,6 +5,7 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_ver.h"
 
 #ifdef __CPM__
 #ifdef __SECZ80__
@@ -2470,6 +2471,17 @@ static int run_czld(int argc, char **argv)
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-v") == 0 ||
+                cz_b_stricmp(a, "--version") == 0) {
+#ifdef __CPM__
+                cz_con_puts("SEZLD.COM ");
+#else
+                cz_con_puts("sezld ");
+#endif
+                cz_con_puts(SECZ80_VER_STR);
+                cz_con_putc('\n');
+                return 0;
+            }
             if (cz_b_stricmp(a, "-o") == 0 && i + 1 < argc) {
                 out_p = argv[++i];
             } else if (cz_b_stricmp(a, "-prl") == 0 ||

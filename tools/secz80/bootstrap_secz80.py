@@ -55,6 +55,7 @@ HEADERS = [
     ("tools/secz80/src/cz80_ir.h",   "CZ80_IR.H"),
     ("tools/secz80/src/cz80_p1.h",   "CZ80_P1.H"),
     ("tools/secz80/src/cz80_defs.h", "CZ80_DEF.H"),
+    ("tools/secz80/src/cz80_ver.h",  "CZ80_VER.H"),
     ("tools/secz80/include/cpm.h",   "CPM.H"),
 ]
 
@@ -553,6 +554,11 @@ def print_summary_table(s1, s2, s3):
 
 def run_bootstrap(verbose=True):
     t0 = time.time()
+    subprocess.run(
+        [sys.executable,
+         os.path.join(REPO_ROOT, "tools", "secz80", "gen_secz80_version.py")],
+        cwd=REPO_ROOT, check=True,
+    )
     img_file = ensure_disk_image()
     emu_bin = resolve_tool(["tools", "rc2014_emu", "rc2014"])
     rom_bin = resolve_tool(["tools", "romwbw_src", "Binary", "RC2014_std.rom"])

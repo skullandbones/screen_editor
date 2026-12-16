@@ -60,6 +60,7 @@ plugins/plugin_versions.h
 plugins/plugin_versions.inc
 src/include/se_version.inc
 tools/git_cpm/git_version.inc
+tools/secz80/src/cz80_ver.h
 plugins/ver_gen/
 
 # Emulator transient files and local configurations
