@@ -3981,7 +3981,9 @@ STR_ABT_L1:	DB	"+------------------------------------------+", 0
 STR_ABT_L2:	DB	"|          About Markdown Viewer           |", 0
 STR_ABT_L3:	DB	"+------------------------------------------+", 0
 STR_ABT_L4:	DB	"| Plugin Name : MARKDOWN.PRL               |", 0
-STR_ABT_L5:	DB	"| Version     : 1.0.0                      |", 0
+STR_ABT_L5:	DB	"| Version     : "
+	INCLUDE	"ver_gen/ver_markdown.inc"
+	DB	"                     |", 0
 STR_ABT_L6:	DB	"| Mode        : Read-Only Document Reader  |", 0
 STR_ABT_L7:	DB	"| Navigation  : Up/Down, PgUp/PgDn, Home   |", 0
 STR_ABT_L8:	DB	"| Exit Toggle : Press Ctrl+P or ESC        |", 0

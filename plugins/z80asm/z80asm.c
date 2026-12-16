@@ -14,7 +14,7 @@
 #include <time.h>
 
 #include "z80asm.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_z80asm.h"
 
 #define NAV_KEY_UP      256
 #define NAV_KEY_DOWN    257
@@ -600,4 +600,5 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &k_z80asm_desc;
 }
 
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_Z80ASM_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_Z80ASM_STR,
+                               SE_LNX_PLUG_VER_Z80ASM_META)

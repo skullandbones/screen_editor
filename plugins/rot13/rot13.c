@@ -11,7 +11,7 @@
 
 #include <string.h>
 #include "rot13.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_rot13.h"
 
 #define ROT13_LINE_MAX 256
 
@@ -35,7 +35,8 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_rot13_descriptor;
 }
 
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_ROT13_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_ROT13_STR,
+                               SE_LNX_PLUG_VER_ROT13_META)
 
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
