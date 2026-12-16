@@ -847,7 +847,7 @@ package body Se_Ui_Render is
          when 4 =>
             return "";
          when 5 =>
-            return "Google Antigravity 2.26.0 & Gemini 3.8 FLASH";
+            return " Developed with Google Antigravity AI assistance";
          when 6 =>
             return "";
          when 7 =>

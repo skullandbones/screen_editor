@@ -5133,7 +5133,7 @@ STR_ABOUT_TITLE:	DB	"SE - Screen Editor", "$"
 STR_ABOUT_AUTHOR:	DB	"by Dean Jenkins", "$"
 
 STR_ABOUT_AI:
-	DB	"Google Antigravity 2.26.0 & Gemini 3.8 FLASH", "$"
+	DB	"Developed with Google Antigravity AI assistance", "$"
 STR_ABOUT_LICENSE:
 	DB	"Open source software under the MIT License", "$"
 STR_ABOUT_RETURN:	DB	"Press any key to continue", "$"

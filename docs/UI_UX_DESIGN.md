@@ -1308,7 +1308,7 @@ content blocks rather than top-aligned text.
 ~                   version 1.4.0 (2026-12-05) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
-~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
+~                Developed with Google Antigravity AI assistance
 ~
 ~                  Open source software under the MIT License
 ~
@@ -3180,8 +3180,8 @@ and its target profiles.
        - Screen Row 10 (`"by Dean Jenkins"`, 15 chars): `32` spaces (`80x24`)
          or `52` spaces (`120x40`).
        - Screen Row 11: `~` (blank line).
-       - Screen Row 12 (`"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`,
-         49 chars): `15` spaces (`80x24`) or `35` spaces (`120x40`).
+       - Screen Row 12 (`"Developed with Google Antigravity AI assistance"`,
+         47 chars): `16` spaces (`80x24`) or `36` spaces (`120x40`).
        - Screen Row 13: `~` (blank line).
        - Screen Row 14 (`"Open source software under the MIT License"`, 42
          chars): `18` spaces (`80x24`) or `38` spaces (`120x40`).
@@ -3204,7 +3204,7 @@ and its target profiles.
 ~                   version 1.4.0 (2026-12-05) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
-~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
+~                Developed with Google Antigravity AI assistance
 ~
 ~                  Open source software under the MIT License
 ~
