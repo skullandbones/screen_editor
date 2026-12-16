@@ -30,7 +30,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.2 / 15.1
 ~                   Plugin System : [Operational]                               
 ~                   Max Lines     : [16,384 lines]                              
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 1, Col: 1)
 ================================================================================
@@ -67,7 +67,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.12 / 15.2
 ~                                                                               
 ~                                                                               
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 1, Col: 1)
 ================================================================================
@@ -96,7 +96,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.13 / 15.3
 ~   07    87h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
 ~   08    88h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
 ~   09    89h    32K    Application Memory      Active: PLUGIN.PRL Subsystem    
-~   10    8Ah    32K    Application Memory      Active: Far RAM Plugins         
+~   10    8Ah    32K    Application Memory      Active: Doc Buffer Bank 03      
 ~   11    8Bh    32K    Application Memory      Active: Doc Buffer Bank 02      
 ~   12    8Ch    32K    Application Memory      Active: Doc Buffer Bank 01      
 ~   13    8Dh    32K    Application Memory      Active: 16K Line Slot Table     
@@ -104,7 +104,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.13 / 15.3
 ~   15    8Fh    32K    Operating System Bank   Reserved: Operating System      
 ~                                                                               
 ~                          Press any key to continue                            
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 1, Col: 1)
 ================================================================================
@@ -141,7 +141,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.4 / 15.4
 ~                                                                               
 ~                                                                               
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 1, Col: 1)
 ================================================================================
@@ -161,26 +161,26 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                     type   [E]  or  [Enter] to edit                           
 ~                     type   [N]              to new file                       
 ~                     type   [O]  or  [^O]    to open file                      
-~                     type   [S]  or  [^S]    to save file                      
 ~              +------------------------------------------------+               
 ~              |          All Available Installed Plugins       |               
 ~              +------------------------------------------------+               
-~              |>[0] WORDCNT      Modal Dialog Summary          |               
-~              | [1] ROT13        Mutates Active Document       |               
-~              | [2] BEAUTIFY     Mutates Active Document       |menu           
+~              |>[00] ASMCONV     [DYNAMIC] Load on Demand      |               
+~              | [01] ROT13       [DYNAMIC] Load on Demand      |               
+~              | [02] BEAUTIFY    [DYNAMIC] Load on Demand      |               
+~              | [03] MARKDOWN    [DYNAMIC] Load on Demand      |menu           
+~              | [04] Z80ASM      [DYNAMIC] Load on Demand      |               
 ~              +------------------------------------------------+               
 ~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
 ~              +------------------------------------------------+               
-~                     type   [Q]  or  [^Q]    to exit                           
 ~                                                                               
 ~                   Active Screen : [80x24 (Classic Terminal)]                  
 ~                   RAM Drive (A:): [Preserved (Active)]                        
 ~                   Plugin System : [Operational]                               
 ~                   Max Lines     : [16,384 lines]                              
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 16, Col: 66)
+Cursor: (Row: 17, Col: 66)
 ================================================================================
 
 ================================================================================
@@ -196,26 +196,26 @@ Specification: docs/UI_UX_DESIGN.md Section 7.5 / 15.7
 ~============================================================================== 
 ~                       OPEN FILE (DIRECTORY - DRIVE C:)                        
 ~============================================================================== 
-~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
-~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
-~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
-~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
-~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
-~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
-~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
-~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
-~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
-~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
-~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
-~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~  2.TXT          ASCIIART.BAS   ASM.COM        ASMCONV.PRL    ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIGPLUG.PRL    CLRDIR.COM       
+~  COMPARE.COM    COPYSL.COM     COPYSL.DOC     CPM.SYS        CPUSPD.COM       
+~  CRUNCH.COM     CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC         
+~  DEMO.MD        DIFF.PRL       DOWNLOAD.COM   DUMP.COM       ED.COM           
+~  EX.COM         FAT.COM        FATFS.PRL      FATTEST.COM    FDISK80.COM      
+~  FDU.COM        FDU.DOC        FIND.COM       FLASH.COM      FLASH.DOC        
+~  FORMAT.COM     GENHEX.COM     HALFPLUG.PRL   HELLO.ASM      HELP.COM         
+~  HELP.HLP       HELP.OVL       HELPNEXT.OVL   HIBERN.OVL     HTALK.COM        
+~  KERCPM22.COM   LIB.COM        LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MARKDOWN.PRL   MBASIC.COM     MIDPLUG.PRL      
+~  MODE.COM       NEXTFS.PRL     NULU.COM       PIP.COM        PLUGIN.CFG       
 ~                                                                               
 ~------------------------------------------------------------------------------ 
-~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
 ~  Enter filename to open: [C0:                 ]  [TAB]=Select File            
 ~                                                                               
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 96 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 21, Col: 32)
 ================================================================================
@@ -266,6 +266,7 @@ Trigger Key  : Ctrl+K in Editor
 Exit Key     : [Enter]
 Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
 --------------------------------------------------------------------------------
+~                                                                               
 ~===============================================================================
 ~                               EDITOR MODE KEYS                                
 ~===============================================================================
@@ -273,7 +274,6 @@ Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
 ~    Ctrl+O           Open file screen        Ctrl+S          Save file screen  
 ~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M      
 ~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up    
-~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text     
 ~  NAVIGATION & SEARCH:                                                         
 ~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line     
 ~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line       
@@ -289,7 +289,7 @@ Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
 ~-------------------------------------------------------------------------------
 ~                          Press any key to continue                            
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 95 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 1, Col: 1)
 ================================================================================
@@ -309,13 +309,14 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                                                                               
 ~                                                                               
 ~                                                                               
-~                                                                               
 ~              +------------------------------------------------+               
 ~              |        Plugins for Editor (Run Plugin)         |               
 ~              +------------------------------------------------+               
-~              |>[0] WORDCNT      Modal Dialog Summary          |               
-~              | [1] ROT13        Mutates Active Document       |               
-~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              |>[00] ASMCONV     [DYNAMIC] Load on Demand      |               
+~              | [01] ROT13       [DYNAMIC] Load on Demand      |               
+~              | [02] BEAUTIFY    [DYNAMIC] Load on Demand      |               
+~              | [03] MARKDOWN    [DYNAMIC] Load on Demand      |               
+~              | [04] Z80ASM      [DYNAMIC] Load on Demand      |               
 ~              +------------------------------------------------+               
 ~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
 ~              +------------------------------------------------+               
@@ -325,10 +326,9 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                                                                               
 ~                                                                               
 ~                                                                               
-~                                                                               
  | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 16, Col: 66)
+Cursor: (Row: 17, Col: 66)
 ================================================================================
 
 ================================================================================
@@ -455,26 +455,26 @@ Specification: docs/UI_UX_DESIGN.md Section 7.7 / 15.8
 ~============================================================================== 
 ~                       SAVE FILE (DIRECTORY - DRIVE C:)                        
 ~============================================================================== 
-~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
-~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
-~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
-~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
-~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
-~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
-~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
-~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
-~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
-~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
-~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
-~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~  2.TXT          ASCIIART.BAS   ASM.COM        ASMCONV.PRL    ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIGPLUG.PRL    CLRDIR.COM       
+~  COMPARE.COM    COPYSL.COM     COPYSL.DOC     CPM.SYS        CPUSPD.COM       
+~  CRUNCH.COM     CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC         
+~  DEMO.MD        DIFF.PRL       DOWNLOAD.COM   DUMP.COM       ED.COM           
+~  EX.COM         FAT.COM        FATFS.PRL      FATTEST.COM    FDISK80.COM      
+~  FDU.COM        FDU.DOC        FIND.COM       FLASH.COM      FLASH.DOC        
+~  FORMAT.COM     GENHEX.COM     HALFPLUG.PRL   HELLO.ASM      HELP.COM         
+~  HELP.HLP       HELP.OVL       HELPNEXT.OVL   HIBERN.OVL     HTALK.COM        
+~  KERCPM22.COM   LIB.COM        LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MARKDOWN.PRL   MBASIC.COM     MIDPLUG.PRL      
+~  MODE.COM       NEXTFS.PRL     NULU.COM       PIP.COM        PLUGIN.CFG       
 ~                                                                               
 ~------------------------------------------------------------------------------ 
-~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  Format: [CP/M]   [^F]=Toggle Format                                          
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
 ~  Enter filename to save: [C0:                 ]  [TAB]=Select File            
 ~                                                                               
- | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+ | (Untitled)     |  80x24 | CP/M  | Free: 95 KB     | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 22, Col: 32)
 ================================================================================
@@ -529,26 +529,26 @@ Specification: docs/UI_UX_DESIGN.md Section 7.8 / 15.9
 ~============================================================================== 
 ~                      SAVE BLOCK (DIRECTORY - DRIVE C:)                        
 ~============================================================================== 
-~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
-~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
-~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
-~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
-~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
-~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
-~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
-~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
-~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
-~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
-~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
-~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~  2.TXT          ASCIIART.BAS   ASM.COM        ASMCONV.PRL    ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIGPLUG.PRL    CLRDIR.COM       
+~  COMPARE.COM    COPYSL.COM     COPYSL.DOC     CPM.SYS        CPUSPD.COM       
+~  CRUNCH.COM     CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC         
+~  DEMO.MD        DIFF.PRL       DOWNLOAD.COM   DUMP.COM       ED.COM           
+~  EX.COM         FAT.COM        FATFS.PRL      FATTEST.COM    FDISK80.COM      
+~  FDU.COM        FDU.DOC        FIND.COM       FLASH.COM      FLASH.DOC        
+~  FORMAT.COM     GENHEX.COM     HALFPLUG.PRL   HELLO.ASM      HELP.COM         
+~  HELP.HLP       HELP.OVL       HELPNEXT.OVL   HIBERN.OVL     HTALK.COM        
+~  KERCPM22.COM   LIB.COM        LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MARKDOWN.PRL   MBASIC.COM     MIDPLUG.PRL      
+~  MODE.COM       NEXTFS.PRL     NULU.COM       PIP.COM        PLUGIN.CFG       
 ~                                                                               
 ~------------------------------------------------------------------------------ 
-~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  Format: [CP/M]   [^F]=Toggle Format                                          
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
 ~  Enter filename to save: [C0:                 ]  [TAB]=Select File            
 ~                                                                               
- | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    2/2    Col 0   | 
+ | (Untitled)*    |  80x24 | CP/M  | Free: 95 KB     | Line    2/2    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 22, Col: 32)
 ================================================================================
@@ -566,26 +566,26 @@ Specification: docs/UI_UX_DESIGN.md Section 7.6 / 15.10
 ~============================================================================== 
 ~                      INSERT FILE (DIRECTORY - DRIVE C:)                       
 ~============================================================================== 
-~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
-~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
-~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
-~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
-~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
-~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
-~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
-~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
-~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
-~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
-~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
-~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~  2.TXT          ASCIIART.BAS   ASM.COM        ASMCONV.PRL    ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIGPLUG.PRL    CLRDIR.COM       
+~  COMPARE.COM    COPYSL.COM     COPYSL.DOC     CPM.SYS        CPUSPD.COM       
+~  CRUNCH.COM     CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC         
+~  DEMO.MD        DIFF.PRL       DOWNLOAD.COM   DUMP.COM       ED.COM           
+~  EX.COM         FAT.COM        FATFS.PRL      FATTEST.COM    FDISK80.COM      
+~  FDU.COM        FDU.DOC        FIND.COM       FLASH.COM      FLASH.DOC        
+~  FORMAT.COM     GENHEX.COM     HALFPLUG.PRL   HELLO.ASM      HELP.COM         
+~  HELP.HLP       HELP.OVL       HELPNEXT.OVL   HIBERN.OVL     HTALK.COM        
+~  KERCPM22.COM   LIB.COM        LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MARKDOWN.PRL   MBASIC.COM     MIDPLUG.PRL      
+~  MODE.COM       NEXTFS.PRL     NULU.COM       PIP.COM        PLUGIN.CFG       
 ~                                                                               
 ~------------------------------------------------------------------------------ 
-~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
 ~  Enter filename to insert: [C0:                 ]  [TAB]=Select File          
 ~                                                                               
 ~                                                                               
- | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    2/2    Col 0   | 
+ | (Untitled)*    |  80x24 | CP/M  | Free: 95 KB     | Line    2/2    Col 0   | 
 --------------------------------------------------------------------------------
 Cursor: (Row: 21, Col: 34)
 ================================================================================

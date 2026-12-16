@@ -161,17 +161,17 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                     type   [N]              to new file                       
 ~                     type   [O]  or  [^O]    to open file                      
 ~                     type   [S]  or  [^S]    to save file                      
-~                     type   [W]  or  [^W]    to close file                     
 ~              +------------------------------------------------+               
 ~              |          All Available Installed Plugins       |               
 ~              +------------------------------------------------+               
-~              |>[0] WORDCNT      Modal Dialog Summary          |               
-~              | [1] ROT13        Mutates Active Document       |menu           
-~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              |>[00] ASMCONV     Z80 Assembler Dialect Converte|               
+~              | [01] ROT13       Rotate letters by 13          |               
+~              | [02] BEAUTIFY    Z80 Assembly Code Formatter & |menu           
+~              | [03] MARKDOWN    Markdown Document Viewer & Typ|               
+~              | [04] Z80ASM      Z80 Assembler (.ASM -> .COM)  |               
 ~              +------------------------------------------------+               
 ~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
 ~              +------------------------------------------------+               
-~                     type   [Q]  or  [^Q]    to exit                           
 ~                                                                               
 ~                   Active Screen : [80x24 (Classic Terminal)]                  
 ~                   RAM Drive     : [None Detected]                             
@@ -180,7 +180,7 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                                                                               
  | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 15, Col: 66)
+Cursor: (Row: 16, Col: 66)
 ================================================================================
 
 ================================================================================
@@ -193,31 +193,31 @@ Exit Key     : [ESC]
 Specification: docs/UI_UX_DESIGN.md Section 7.5 / 15.7
 --------------------------------------------------------------------------------
 ~                                                                               
-~                                                                               
-~                                                                               
-~                                                                               
 ~============================================================================== 
-~ OPEN FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_d
+~      OPEN FILE (DIRECTORY - /home/ai_user/projects/se.com_dev/agy4_dev)       
 ~============================================================================== 
-~  ../            __pycache__/   core/          disks/         docs/            
-~  hal/           include/       plugins/       ports/         src/             
-~  tests/         tools/         -              2.TXT          30.TXT           
-~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
-~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
-~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
-~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
-~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~  ../            __pycache__/   core/          disks/         dist/            
+~  docs/          examples/      hal/           include/       plugins/         
+~  ports/         src/           tests/         tools/         AGENTS.md        
+~  AI_COLLABORAT  bench_all_var  bridgeRC2014.  bridgeSC131.s  build_all_var    
+~  check_ccp.py   check_footpri  check_line_le  check_plugin.  check_py_secu    
+~  check_repo_se  check_tpa.py   CODING_GUIDEL  dot_se.bin     dot_se.map       
+~  GIT.COM        LICENSE        Makefile       README.md      repo_security    
+~  requirements.  SE             se-a68         se-ada         se-cpp           
+~  se-for         se-go          se-java        se-linux       se-lisp          
+~  se-pas         se-pl          se-rs          SE.COM         SE.map           
+~  SE.NEX         SE.nex         SE_NEX.BIN     SE_NEX.map     SE_NEXT.COM      
+~  SE_NEXT.map    SEC.COM        SEC.map        SEC_BSS.bin    security_poli    
 ~                                                                               
 ~------------------------------------------------------------------------------ 
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
 ~  Enter filename to open: [                    ]  [TAB]=Select File            
 ~                                                                               
 ~                                                                               
-~                                                                               
-~                                                                               
  | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 19, Col: 29)
+Cursor: (Row: 21, Col: 29)
 ================================================================================
 
 ================================================================================
@@ -266,6 +266,7 @@ Trigger Key  : Ctrl+K in Editor
 Exit Key     : [Enter]
 Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
 --------------------------------------------------------------------------------
+~                                                                               
 ~===============================================================================
 ~                               EDITOR MODE KEYS                                
 ~===============================================================================
@@ -273,7 +274,6 @@ Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
 ~    Ctrl+O           Open file screen        Ctrl+S          Save file screen  
 ~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS        
 ~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up    
-~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text     
 ~  NAVIGATION & SEARCH:                                                         
 ~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line     
 ~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line       
@@ -309,13 +309,14 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                                                                               
 ~                                                                               
 ~                                                                               
-~                                                                               
 ~              +------------------------------------------------+               
 ~              |        Plugins for Editor (Run Plugin)         |               
 ~              +------------------------------------------------+               
-~              |>[0] WORDCNT      Modal Dialog Summary          |               
-~              | [1] ROT13        Mutates Active Document       |               
-~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              |>[00] ASMCONV     Z80 Assembler Dialect Converte|               
+~              | [01] ROT13       Rotate letters by 13          |               
+~              | [02] BEAUTIFY    Z80 Assembly Code Formatter & |               
+~              | [03] MARKDOWN    Markdown Document Viewer & Typ|               
+~              | [04] Z80ASM      Z80 Assembler (.ASM -> .COM)  |               
 ~              +------------------------------------------------+               
 ~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
 ~              +------------------------------------------------+               
@@ -325,10 +326,9 @@ Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
 ~                                                                               
 ~                                                                               
 ~                                                                               
-~                                                                               
  | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 15, Col: 66)
+Cursor: (Row: 16, Col: 66)
 ================================================================================
 
 ================================================================================
@@ -452,31 +452,31 @@ Exit Key     : [ESC]
 Specification: docs/UI_UX_DESIGN.md Section 7.7 / 15.8
 --------------------------------------------------------------------------------
 ~                                                                               
-~                                                                               
-~                                                                               
 ~============================================================================== 
-~ SAVE FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_d
+~      SAVE FILE (DIRECTORY - /home/ai_user/projects/se.com_dev/agy4_dev)       
 ~============================================================================== 
-~  ../            __pycache__/   core/          disks/         docs/            
-~  hal/           include/       plugins/       ports/         src/             
-~  tests/         tools/         -              2.TXT          30.TXT           
-~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
-~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
-~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
-~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
-~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~  ../            __pycache__/   core/          disks/         dist/            
+~  docs/          examples/      hal/           include/       plugins/         
+~  ports/         src/           tests/         tools/         AGENTS.md        
+~  AI_COLLABORAT  bench_all_var  bridgeRC2014.  bridgeSC131.s  build_all_var    
+~  check_ccp.py   check_footpri  check_line_le  check_plugin.  check_py_secu    
+~  check_repo_se  check_tpa.py   CODING_GUIDEL  dot_se.bin     dot_se.map       
+~  GIT.COM        LICENSE        Makefile       README.md      repo_security    
+~  requirements.  SE             se-a68         se-ada         se-cpp           
+~  se-for         se-go          se-java        se-linux       se-lisp          
+~  se-pas         se-pl          se-rs          SE.COM         SE.map           
+~  SE.NEX         SE.nex         SE_NEX.BIN     SE_NEX.map     SE_NEXT.COM      
+~  SE_NEXT.map    SEC.COM        SEC.map        SEC_BSS.bin    security_poli    
 ~                                                                               
 ~------------------------------------------------------------------------------ 
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  Format: [Linux]   [^F]=Toggle Format                                         
 ~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
 ~  Enter filename to save: [                    ]  [TAB]=Select File            
 ~                                                                               
-~                                                                               
-~                                                                               
-~                                                                               
  | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 19, Col: 29)
+Cursor: (Row: 22, Col: 29)
 ================================================================================
 
 ================================================================================
@@ -526,31 +526,31 @@ Exit Key     : [ESC]
 Specification: docs/UI_UX_DESIGN.md Section 7.8 / 15.9
 --------------------------------------------------------------------------------
 ~                                                                               
-~                                                                               
-~                                                                               
 ~============================================================================== 
-~ SAVE BLOCK (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_
+~     SAVE BLOCK (DIRECTORY - /home/ai_user/projects/se.com_dev/agy4_dev)       
 ~============================================================================== 
-~  ../            __pycache__/   core/          disks/         docs/            
-~  hal/           include/       plugins/       ports/         src/             
-~  tests/         tools/         -              2.TXT          30.TXT           
-~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
-~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
-~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
-~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
-~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~  ../            __pycache__/   core/          disks/         dist/            
+~  docs/          examples/      hal/           include/       plugins/         
+~  ports/         src/           tests/         tools/         AGENTS.md        
+~  AI_COLLABORAT  bench_all_var  bridgeRC2014.  bridgeSC131.s  build_all_var    
+~  check_ccp.py   check_footpri  check_line_le  check_plugin.  check_py_secu    
+~  check_repo_se  check_tpa.py   CODING_GUIDEL  dot_se.bin     dot_se.map       
+~  GIT.COM        LICENSE        Makefile       README.md      repo_security    
+~  requirements.  SE             se-a68         se-ada         se-cpp           
+~  se-for         se-go          se-java        se-linux       se-lisp          
+~  se-pas         se-pl          se-rs          SE.COM         SE.map           
+~  SE.NEX         SE.nex         SE_NEX.BIN     SE_NEX.map     SE_NEXT.COM      
+~  SE_NEXT.map    SEC.COM        SEC.map        SEC_BSS.bin    security_poli    
 ~                                                                               
 ~------------------------------------------------------------------------------ 
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  Format: [Linux]   [^F]=Toggle Format                                         
 ~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
 ~  Enter filename to save: [                    ]  [TAB]=Select File            
 ~                                                                               
-~                                                                               
-~                                                                               
-~                                                                               
  | (Untitled)*    |  80x24 | Linux |                 | Line    2/2    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 19, Col: 29)
+Cursor: (Row: 22, Col: 29)
 ================================================================================
 
 ================================================================================
@@ -563,31 +563,31 @@ Exit Key     : [ESC]
 Specification: docs/UI_UX_DESIGN.md Section 7.6 / 15.10
 --------------------------------------------------------------------------------
 ~                                                                               
-~                                                                               
-~                                                                               
-~                                                                               
 ~============================================================================== 
-~ INSERT FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2
+~     INSERT FILE (DIRECTORY - /home/ai_user/projects/se.com_dev/agy4_dev)      
 ~============================================================================== 
-~  ../            __pycache__/   core/          disks/         docs/            
-~  hal/           include/       plugins/       ports/         src/             
-~  tests/         tools/         -              2.TXT          30.TXT           
-~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
-~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
-~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
-~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
-~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~  ../            __pycache__/   core/          disks/         dist/            
+~  docs/          examples/      hal/           include/       plugins/         
+~  ports/         src/           tests/         tools/         AGENTS.md        
+~  AI_COLLABORAT  bench_all_var  bridgeRC2014.  bridgeSC131.s  build_all_var    
+~  check_ccp.py   check_footpri  check_line_le  check_plugin.  check_py_secu    
+~  check_repo_se  check_tpa.py   CODING_GUIDEL  dot_se.bin     dot_se.map       
+~  GIT.COM        LICENSE        Makefile       README.md      repo_security    
+~  requirements.  SE             se-a68         se-ada         se-cpp           
+~  se-for         se-go          se-java        se-linux       se-lisp          
+~  se-pas         se-pl          se-rs          SE.COM         SE.map           
+~  SE.NEX         SE.nex         SE_NEX.BIN     SE_NEX.map     SE_NEXT.COM      
+~  SE_NEXT.map    SEC.COM        SEC.map        SEC_BSS.bin    security_poli    
 ~                                                                               
 ~------------------------------------------------------------------------------ 
+~  [Page 1/2]  <PgUp>/<PgDn>=Page                                               
 ~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
 ~  Enter filename to insert: [                    ]  [TAB]=Select File          
 ~                                                                               
 ~                                                                               
-~                                                                               
-~                                                                               
  | (Untitled)*    |  80x24 | Linux |                 | Line    2/2    Col 0   | 
 --------------------------------------------------------------------------------
-Cursor: (Row: 19, Col: 31)
+Cursor: (Row: 21, Col: 31)
 ================================================================================
 
 ================================================================================
@@ -612,7 +612,7 @@ TOUR DEMO TEXT
 ~              +------------------------------------------------+               
 ~              |  Any unsaved edits will be lost if discarded.  |               
 ~              |                 Save changes?                  |               
-~              |        [Y]es      [N]o      [ESC]=Cancel       |               
+~              |       [Y]es      [N]o      [ESC]=Cancel        |               
 ~              +------------------------------------------------+               
 ~                                                                               
 ~                                                                               
