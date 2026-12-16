@@ -46,12 +46,14 @@ SOURCES = [
     ("cz80_drv.c",   "CZDRV"),
     ("czar_main.c",  "CZAR"),
     ("cz80_bio.c",   "CZBIO"),
+    ("cz80_far.c",   "CZFAR"),
     ("cz80_io.c",    "CZIO"),
 ]
 
 # Headers required on CP/M disk (8.3 names matching cz80_bio build_fcb)
 HEADERS = [
     ("tools/secz80/src/cz80_obj.h",  "CZ80_OBJ.H"),
+    ("tools/secz80/src/cz80_far.h",  "CZ80_FAR.H"),
     ("tools/secz80/src/cz80_ir.h",   "CZ80_IR.H"),
     ("tools/secz80/src/cz80_p1.h",   "CZ80_P1.H"),
     ("tools/secz80/src/cz80_defs.h", "CZ80_DEF.H"),
@@ -64,7 +66,7 @@ TOOLS = [
     ("SEZAR.COM",  "AR",  ["CZBIO", "CZAR"]),
     ("SECZ80.COM", "DRV", ["CZBIO", "CZDRV"]),
     ("SEZCPP.COM", "CPP", ["CZBIO", "CZCPP"]),
-    ("SEZAS.COM",  "AS",  ["CZBIO", "CZAS"]),
+    ("SEZAS.COM",  "AS",  ["CZBIO", "CZFAR", "CZAS"]),
     ("SEZLD.COM",  "LD",  ["CZBIO", "CZLD"]),
     ("SEZOPT.COM", "OPT", ["CZIO", "CZOPT"]),
     ("SEZP1.COM",  "P1",  ["CZBIO", "CZP1IO", "CZP1LX",

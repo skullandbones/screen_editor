@@ -5,21 +5,43 @@
  */
 
 #include "cz80_obj.h"
+#include "cz80_far.h"
 #include "cz80_ver.h"
 
 #ifdef __CPM__
-#define AS_MAX_SYMS   320
+#define AS_TPA_SYMS     80
+#define AS_HASH_SZ      256
+#define AS_CACHE_SZ     32
+#define AS_SD_MAX       64
+#define AS_SD_POOL      512
+#else
+#define AS_TPA_SYMS     256
+#define AS_HASH_SZ      256
+#define AS_CACHE_SZ     64
+#define AS_SD_MAX       256
+#define AS_SD_POOL      2560
+#endif
+#define AS_FAR_MAX_SYMS 4096
+#define AS_SYM_NAME_MAX 64
+#define AS_INC_MAX      4
+#define AS_IF_MAX       8
+#define AS_IF_HIST_SZ   64
+#define AS_MAX_DEFS     8
+#define AS_DEQU_MAX     48
+#define AS_DEQU_LEN     40
+
+#ifdef __CPM__
 #define AS_MAX_LLBL   2304
 #define AS_MAX_LHI    256
 #define AS_MAX_LCJ    160
 #define AS_MAX_SLBL   640
 #define AS_MAX_CHUNKS 128
 #define AS_MAX_DBG    1024
-#define AS_LINE_LEN   96
+#define AS_LINE_LEN   104
+#define AS_OP_LEN     80
 #else
 #define AS_MAX_CODE   65536
 #define AS_MAX_DATA   32768
-#define AS_MAX_SYMS   4096
 #define AS_MAX_LLBL   8192
 #define AS_MAX_LHI    1024
 #define AS_MAX_LCJ    1024
@@ -28,11 +50,18 @@
 #define AS_MAX_CHUNKS 1024
 #define AS_MAX_DBG    16384
 #define AS_LINE_LEN   256
+#define AS_OP_LEN     160
 #endif
 
-#define AS_SD_MAX     256
-#define AS_SD_POOL    2560
 #define AS_SD_LEN     48
+
+typedef struct {
+    char          name[AS_SYM_NAME_MAX];
+    unsigned int  idx;
+    unsigned int  val;
+    unsigned char sec;
+    unsigned char flags;
+} FarCacheSlot;
 
 #ifdef __CPM__
 static CzFile        s_fcode;
@@ -43,11 +72,69 @@ static unsigned char s_code[AS_MAX_CODE];
 static unsigned char s_data[AS_MAX_DATA];
 static CzObjRel      s_rels[AS_MAX_RELS];
 #endif
-static CzObjSym      s_syms[AS_MAX_SYMS];
-static unsigned int  s_sym_head[64];
-static unsigned int  s_sym_next[AS_MAX_SYMS];
-static unsigned char s_sym_used[AS_MAX_SYMS];
-static unsigned int  s_llbl_val[AS_MAX_LLBL];
+static union {
+    CzObjSym     tpa[AS_TPA_SYMS];
+    FarCacheSlot cache[AS_CACHE_SZ];
+} s_sym_u;
+static unsigned int  s_sym_head[AS_HASH_SZ];
+static unsigned int  s_sym_next[AS_TPA_SYMS];
+static unsigned char s_sym_used[AS_TPA_SYMS];
+static CzFarInfo     s_far_info;
+static unsigned char s_mem_policy = CZ_MEM_AUTO;
+static unsigned char s_req_banks = 0;
+static unsigned char s_mem_map = 0;
+static unsigned char s_far_active = 0;
+static unsigned char s_far_nbnk = 1;
+static unsigned int  s_far_noff = 0;
+static unsigned char s_far_nbnk_max = 1;
+static int           s_mru_idx = -1;
+static unsigned char s_mru_sec = 0;
+static unsigned char s_mru_flg = 0;
+static unsigned int  s_mru_val = 0;
+
+static CzFile        s_inc_f0;
+static union {
+    unsigned char dbg_buf[AS_MAX_DBG];
+    CzFile        inc_sub[AS_INC_MAX - 1];
+} s_aux_u;
+static unsigned int  s_inc_ln[AS_INC_MAX];
+static int           s_inc_sp = -1;
+static char          s_base_dir[64];
+static const char   *s_inc_dir = 0;
+static const char   *s_cli_defs[AS_MAX_DEFS];
+static unsigned int  s_cli_def_cnt = 0;
+static unsigned char s_if_act[AS_IF_MAX];
+static unsigned char s_if_par[AS_IF_MAX];
+static unsigned char s_if_else[AS_IF_MAX];
+static unsigned char s_if_sp = 0;
+static unsigned char s_if_hist[AS_IF_HIST_SZ];
+static unsigned int  s_if_seq = 0;
+static unsigned char s_in_equ = 0;
+static unsigned char s_equ_unres = 0;
+static unsigned char s_equ_ovf = 0;
+static unsigned char s_need_val = 0;
+static unsigned char s_dequ_cnt = 0;
+static char          s_line[AS_LINE_LEN];
+static char          s_op_a[AS_OP_LEN];
+static char          s_op_b[AS_OP_LEN];
+static char          s_op_buf[AS_OP_LEN];
+static char          s_op_in[AS_OP_LEN];
+static unsigned char s_far_nb[AS_SYM_NAME_MAX + 1];
+
+static CzFile *inc_slot(int idx)
+{
+    if (idx <= 0) return &s_inc_f0;
+    return &s_aux_u.inc_sub[idx - 1];
+}
+typedef struct {
+    int  idx[AS_DEQU_MAX];
+    char expr[AS_DEQU_MAX][AS_DEQU_LEN];
+} DequTbl;
+
+static union {
+    unsigned int llbl_val[AS_MAX_LLBL];
+    DequTbl      dequ;
+} s_llbl_u;
 static unsigned int  s_lhi_val[AS_MAX_LHI];
 static unsigned int  s_lcj_val[AS_MAX_LCJ];
 static unsigned int  s_slbl_val[AS_MAX_SLBL];
@@ -74,7 +161,6 @@ static int           s_cur_fn_sym = -1;
 static int           s_anc_code = -1;
 static int           s_anc_data = -1;
 static unsigned int  s_anc_seq = 0;
-static unsigned char s_dbg_buf[AS_MAX_DBG];
 static unsigned int  s_dbg_len = 0;
 static unsigned int  s_dbg_fn_pc = 0;
 
@@ -92,11 +178,16 @@ static unsigned int  s_err_cnt = 0;
 static void as_err(const char *msg)
 {
     s_err_cnt++;
-    cz_con_puts("SEZAS L");
-    cz_con_udec(s_line_no);
-    cz_con_puts(": ");
-    cz_con_puts(msg);
-    cz_con_putc('\n');
+    if (s_err_cnt <= 20) {
+        cz_con_puts("SEZAS L");
+        cz_con_udec(s_line_no);
+        cz_con_puts(": ");
+        cz_con_puts(msg);
+        cz_con_putc('\n');
+        if (s_err_cnt == 20) {
+            cz_con_puts("SEZAS: too many errors, aborting\n");
+        }
+    }
 }
 
 static int is_alnum_sym(char c)
@@ -109,39 +200,368 @@ static unsigned int sym_hash(const char *s)
 {
     unsigned int h = 0;
     while (*s) h = ((h << 2) + h) ^ (unsigned char)*s++;
-    return h & 63U;
+    return h & (AS_HASH_SZ - 1U);
+}
+
+static unsigned char far_tag4(const char *s, unsigned int len)
+{
+    return (unsigned char)(((unsigned char)s[0] ^ (unsigned char)len) & 0x0FU);
+}
+
+static void far_desc_read(unsigned int idx, unsigned char *raw)
+{
+    cz_far_read(&s_far_info, 0, idx * 8U, raw, 8);
+}
+
+static void far_desc_write(unsigned int idx, const unsigned char *raw)
+{
+    cz_far_write(&s_far_info, 0, idx * 8U, raw, 8);
+}
+
+static void far_cache_put(unsigned int h, unsigned int idx, const char *name,
+                          unsigned char sec, unsigned char flg,
+                          unsigned int val)
+{
+    FarCacheSlot *cs = &s_sym_u.cache[h & (AS_CACHE_SZ - 1U)];
+    cz_b_strcpy(cs->name, name, AS_SYM_NAME_MAX);
+    cs->idx = idx;
+    cs->val = val;
+    cs->sec = sec;
+    cs->flags = flg;
+    s_mru_idx = (int)idx;
+    s_mru_sec = sec;
+    s_mru_flg = flg;
+    s_mru_val = val;
+}
+
+static void far_cache_sync_idx(unsigned int idx, unsigned char sec,
+                               unsigned char flg, unsigned int val)
+{
+    unsigned int k;
+    for (k = 0; k < AS_CACHE_SZ; k++) {
+        if (s_sym_u.cache[k].idx == idx) {
+            s_sym_u.cache[k].sec = sec;
+            s_sym_u.cache[k].flags = flg;
+            s_sym_u.cache[k].val = val;
+        }
+    }
+    s_mru_idx = (int)idx;
+    s_mru_sec = sec;
+    s_mru_flg = flg;
+    s_mru_val = val;
+}
+
+static int far_put_new(unsigned int idx, const char *name, unsigned char sec,
+                       unsigned char flg, unsigned int val,
+                       unsigned char used, unsigned int h)
+{
+    unsigned char raw[8];
+    unsigned int nlen = cz_b_strlen(name);
+    unsigned int k;
+
+    if (nlen >= AS_SYM_NAME_MAX) nlen = AS_SYM_NAME_MAX - 1;
+    if (s_far_noff + 1U + nlen > CZ_FAR_BANK_SZ) {
+        s_far_nbnk++;
+        s_far_noff = 0;
+    }
+    if (s_far_nbnk >= s_far_info.max_banks) {
+        as_err("far name banks full");
+        return 0;
+    }
+    if (s_far_nbnk > s_far_nbnk_max) s_far_nbnk_max = s_far_nbnk;
+
+    s_far_nb[0] = (unsigned char)nlen;
+    for (k = 0; k < nlen; k++) s_far_nb[1 + k] = (unsigned char)name[k];
+    if (!cz_far_write(&s_far_info, s_far_nbnk, s_far_noff, s_far_nb,
+                      1U + nlen)) {
+        as_err("far write error");
+        return 0;
+    }
+
+    raw[0] = (unsigned char)(val & 0xFFU);
+    raw[1] = (unsigned char)((val >> 8) & 0xFFU);
+    raw[2] = (unsigned char)(s_sym_head[h] & 0xFFU);
+    raw[3] = (unsigned char)((s_sym_head[h] >> 8) & 0xFFU);
+    raw[4] = (unsigned char)(s_far_noff & 0xFFU);
+    raw[5] = (unsigned char)((s_far_noff >> 8) & 0xFFU);
+    raw[6] = (unsigned char)((s_far_nbnk & 0x0FU) |
+                             (far_tag4(name, nlen) << 4));
+    raw[7] = (unsigned char)((sec & 0x07U) | ((flg & 0x03U) << 3) |
+                             (used ? 0x20U : 0U));
+    far_desc_write(idx, raw);
+
+    s_far_noff += 1U + nlen;
+    s_sym_head[h] = idx;
+    return 1;
+}
+
+static int far_activate(void)
+{
+    unsigned int i;
+    if (s_far_active) return 1;
+    if (!s_far_info.safe_ok || s_far_info.max_banks < 2) {
+        as_err("no safe Far RAM");
+        return 0;
+    }
+    cz_far_print_activate("SEZAS", &s_far_info, 1,
+                          (unsigned char)(s_far_info.max_banks - 1));
+    s_far_nbnk = 1;
+    s_far_noff = 0;
+    s_far_nbnk_max = 1;
+    s_mru_idx = -1;
+    for (i = 0; i < AS_HASH_SZ; i++) s_sym_head[i] = 0xFFFFU;
+    for (i = 0; i < s_sym_cnt; i++) {
+        char tn[CZ_SYM_NAME_MAX];
+        unsigned char ts = s_sym_u.tpa[i].sec;
+        unsigned char tf = s_sym_u.tpa[i].flags;
+        unsigned int tv = s_sym_u.tpa[i].val;
+        unsigned char u = s_sym_used[i];
+        cz_b_strcpy(tn, s_sym_u.tpa[i].name, CZ_SYM_NAME_MAX);
+        if (!far_put_new(i, tn, ts, tf, tv, u, sym_hash(tn))) {
+            return 0;
+        }
+    }
+    s_far_active = 1;
+    for (i = 0; i < AS_CACHE_SZ; i++) s_sym_u.cache[i].idx = 0xFFFFU;
+    return 1;
+}
+
+static void sym_get(int idx, unsigned char *sec, unsigned char *flg,
+                    unsigned int *val)
+{
+    if (!s_far_active) {
+        if (sec) *sec = s_sym_u.tpa[idx].sec;
+        if (flg) *flg = s_sym_u.tpa[idx].flags;
+        if (val) *val = s_sym_u.tpa[idx].val;
+        return;
+    }
+    if (s_mru_idx == idx) {
+        if (sec) *sec = s_mru_sec;
+        if (flg) *flg = s_mru_flg;
+        if (val) *val = s_mru_val;
+        return;
+    }
+    {
+        unsigned char raw[8];
+        far_desc_read((unsigned int)idx, raw);
+        s_mru_idx = idx;
+        s_mru_val = (unsigned int)raw[0] | ((unsigned int)raw[1] << 8);
+        s_mru_sec = (unsigned char)(raw[7] & 0x07U);
+        s_mru_flg = (unsigned char)((raw[7] >> 3) & 0x03U);
+        if (sec) *sec = s_mru_sec;
+        if (flg) *flg = s_mru_flg;
+        if (val) *val = s_mru_val;
+    }
+}
+
+static void sym_set(int idx, unsigned char sec, unsigned char flg,
+                    unsigned int val)
+{
+    if (!s_far_active) {
+        s_sym_u.tpa[idx].sec = sec;
+        s_sym_u.tpa[idx].flags = flg;
+        s_sym_u.tpa[idx].val = val;
+        return;
+    }
+    {
+        unsigned char raw[8];
+        far_desc_read((unsigned int)idx, raw);
+        raw[0] = (unsigned char)(val & 0xFFU);
+        raw[1] = (unsigned char)((val >> 8) & 0xFFU);
+        raw[7] = (unsigned char)((raw[7] & 0x20U) | (sec & 0x07U) |
+                                 ((flg & 0x03U) << 3));
+        far_desc_write((unsigned int)idx, raw);
+        far_cache_sync_idx((unsigned int)idx, sec, flg, val);
+    }
+}
+
+static void sym_set_def(int idx, unsigned char sec, unsigned int val)
+{
+    unsigned char flg = CZ_SYM_LOCAL;
+    sym_get(idx, 0, &flg, 0);
+    sym_set(idx, sec, flg, val);
+}
+
+static void sym_set_flags(int idx, unsigned char flg)
+{
+    unsigned char sec = CZ_SEC_UNDEF;
+    unsigned int val = 0;
+    sym_get(idx, &sec, 0, &val);
+    sym_set(idx, sec, flg, val);
+}
+
+static void sym_mark_used(int idx)
+{
+    if (!s_far_active) {
+        s_sym_used[idx] = 1;
+        return;
+    }
+    {
+        unsigned char raw[8];
+        far_desc_read((unsigned int)idx, raw);
+        raw[7] |= 0x20U;
+        far_desc_write((unsigned int)idx, raw);
+    }
+}
+
+static unsigned char sym_is_used(unsigned int idx)
+{
+    if (!s_far_active) return s_sym_used[idx];
+    {
+        unsigned char raw[8];
+        far_desc_read(idx, raw);
+        return (unsigned char)((raw[7] & 0x20U) ? 1 : 0);
+    }
+}
+
+static void sym_set_remap(unsigned int idx, unsigned int rval)
+{
+    if (!s_far_active) {
+        s_sym_next[idx] = rval;
+        return;
+    }
+    {
+        unsigned char raw[8];
+        far_desc_read(idx, raw);
+        raw[2] = (unsigned char)(rval & 0xFFU);
+        raw[3] = (unsigned char)((rval >> 8) & 0xFFU);
+        far_desc_write(idx, raw);
+    }
+}
+
+static unsigned int sym_get_remap(unsigned int idx)
+{
+    if (!s_far_active) return s_sym_next[idx];
+    {
+        unsigned char raw[8];
+        far_desc_read(idx, raw);
+        return (unsigned int)raw[2] | ((unsigned int)raw[3] << 8);
+    }
+}
+
+static void sym_get_name(unsigned int idx, char *out, unsigned int maxn)
+{
+    if (!s_far_active) {
+        cz_b_strcpy(out, s_sym_u.tpa[idx].name, maxn);
+        return;
+    }
+    {
+        unsigned char raw[8];
+        unsigned char bnk, nlen;
+        unsigned int off, k;
+        far_desc_read(idx, raw);
+        off = (unsigned int)raw[4] | ((unsigned int)raw[5] << 8);
+        bnk = (unsigned char)(raw[6] & 0x0FU);
+        nlen = 0;
+        cz_far_read(&s_far_info, bnk, off, &nlen, 1);
+        if (nlen >= AS_SYM_NAME_MAX) nlen = AS_SYM_NAME_MAX - 1;
+        if (nlen > 0) cz_far_read(&s_far_info, bnk, off + 1U, s_far_nb, nlen);
+        for (k = 0; k < nlen && k + 1 < maxn; k++) out[k] = (char)s_far_nb[k];
+        out[k] = 0;
+    }
 }
 
 static int sym_find(const char *name)
 {
-    unsigned int i = s_sym_head[sym_hash(name)];
+    unsigned int h = sym_hash(name);
+    unsigned int i;
     char c0 = name[0];
-    while (i != 0xFFFFU) {
-        if (s_syms[i].name[0] == c0 &&
-            cz_b_strcmp(s_syms[i].name, name) == 0) return (int)i;
-        i = s_sym_next[i];
+
+    if (!s_far_active) {
+        i = s_sym_head[h];
+        while (i != 0xFFFFU) {
+            if (s_sym_u.tpa[i].name[0] == c0 &&
+                cz_b_strcmp(s_sym_u.tpa[i].name, name) == 0) return (int)i;
+            i = s_sym_next[i];
+        }
+        return -1;
     }
-    return -1;
+    {
+        FarCacheSlot *cs = &s_sym_u.cache[h & (AS_CACHE_SZ - 1U)];
+        unsigned int nlen = cz_b_strlen(name);
+        unsigned char tag = far_tag4(name, nlen);
+        if (cs->idx != 0xFFFFU && cs->name[0] == c0 &&
+            cz_b_strcmp(cs->name, name) == 0) {
+            s_mru_idx = (int)cs->idx;
+            s_mru_sec = cs->sec;
+            s_mru_flg = cs->flags;
+            s_mru_val = cs->val;
+            return (int)cs->idx;
+        }
+        i = s_sym_head[h];
+        while (i != 0xFFFFU) {
+            unsigned char raw[8];
+            far_desc_read(i, raw);
+            if (((raw[6] >> 4) & 0x0FU) == tag) {
+                unsigned char bnk = (unsigned char)(raw[6] & 0x0FU);
+                unsigned int off =
+                    (unsigned int)raw[4] | ((unsigned int)raw[5] << 8);
+                unsigned int rlen = nlen + 1U;
+                if (off + rlen <= CZ_FAR_BANK_SZ &&
+                    cz_far_read(&s_far_info, bnk, off, s_far_nb, rlen) &&
+                    s_far_nb[0] == (unsigned char)nlen) {
+                    unsigned int k = 0;
+                    while (k < nlen &&
+                           s_far_nb[1 + k] == (unsigned char)name[k]) {
+                        k++;
+                    }
+                    if (k == nlen) {
+                        unsigned int v =
+                            (unsigned int)raw[0] | ((unsigned int)raw[1] << 8);
+                        unsigned char sc = (unsigned char)(raw[7] & 0x07U);
+                        unsigned char fl =
+                            (unsigned char)((raw[7] >> 3) & 0x03U);
+                        far_cache_put(h, i, name, sc, fl, v);
+                        return (int)i;
+                    }
+                }
+            }
+            i = (unsigned int)raw[2] | ((unsigned int)raw[3] << 8);
+        }
+        return -1;
+    }
 }
 
 static int sym_add(const char *name)
 {
     int idx = sym_find(name);
-    unsigned int h;
+    unsigned int h, nlen;
     if (idx >= 0) return idx;
-    if (s_sym_cnt >= AS_MAX_SYMS) {
-        as_err("sym table full");
+    nlen = cz_b_strlen(name);
+
+    if (!s_far_active &&
+        (s_sym_cnt >= AS_TPA_SYMS || nlen >= CZ_SYM_NAME_MAX)) {
+        if (s_mem_policy == CZ_MEM_TPA) {
+            as_err("sym table full (-MTPA)");
+            return 0;
+        }
+        if (!far_activate()) return 0;
+    }
+
+    if (!s_far_active) {
+        idx = (int)s_sym_cnt++;
+        cz_b_strcpy(s_sym_u.tpa[idx].name, name, CZ_SYM_NAME_MAX);
+        s_sym_u.tpa[idx].sec = CZ_SEC_UNDEF;
+        s_sym_u.tpa[idx].flags = CZ_SYM_LOCAL;
+        s_sym_u.tpa[idx].val = 0;
+        s_sym_used[idx] = 0;
+        h = sym_hash(name);
+        s_sym_next[idx] = s_sym_head[h];
+        s_sym_head[h] = (unsigned int)idx;
+        return idx;
+    }
+
+    if (s_sym_cnt >= AS_FAR_MAX_SYMS) {
+        as_err("far sym table full");
         return 0;
     }
     idx = (int)s_sym_cnt++;
-    cz_b_strcpy(s_syms[idx].name, name, CZ_SYM_NAME_MAX);
-    s_syms[idx].sec = CZ_SEC_UNDEF;
-    s_syms[idx].flags = CZ_SYM_LOCAL;
-    s_syms[idx].val = 0;
-    s_sym_used[idx] = 0;
     h = sym_hash(name);
-    s_sym_next[idx] = s_sym_head[h];
-    s_sym_head[h] = (unsigned int)idx;
+    if (!far_put_new((unsigned int)idx, name, CZ_SEC_UNDEF, CZ_SYM_LOCAL, 0,
+                     0, h)) {
+        return 0;
+    }
+    far_cache_put(h, (unsigned int)idx, name, CZ_SEC_UNDEF, CZ_SYM_LOCAL, 0);
     return idx;
 }
 
@@ -188,7 +608,7 @@ static int parse_compact_lbl(const char *s, unsigned int *out_id)
 
 static void clbl_set(int kind, unsigned int id, unsigned int val)
 {
-    if (kind == 1) s_llbl_val[id] = val;
+    if (kind == 1) s_llbl_u.llbl_val[id] = val;
     else if (kind == 2) s_lhi_val[id] = val;
     else if (kind == 3) s_lcj_val[id] = val;
     else if (kind == 4) s_slbl_val[id] = val;
@@ -198,7 +618,7 @@ static int clbl_get(int kind, unsigned int id, unsigned int *out_val,
                     unsigned char *out_sec)
 {
     unsigned int v = 0xFFFFU;
-    if (kind == 1) { v = s_llbl_val[id]; *out_sec = CZ_SEC_CODE; }
+    if (kind == 1) { v = s_llbl_u.llbl_val[id]; *out_sec = CZ_SEC_CODE; }
     else if (kind == 2) { v = s_lhi_val[id]; *out_sec = CZ_SEC_CODE; }
     else if (kind == 3) { v = s_lcj_val[id]; *out_sec = CZ_SEC_CODE; }
     else if (kind == 4) { v = s_slbl_val[id]; *out_sec = CZ_SEC_DATA; }
@@ -211,9 +631,7 @@ static int get_data_anchor(void)
 {
     if (s_anc_data < 0) {
         s_anc_data = sym_add(".__d0");
-        s_syms[s_anc_data].sec = CZ_SEC_DATA;
-        s_syms[s_anc_data].flags = CZ_SYM_LOCAL;
-        s_syms[s_anc_data].val = 0;
+        sym_set(s_anc_data, CZ_SEC_DATA, CZ_SYM_LOCAL, 0);
     }
     return s_anc_data;
 }
@@ -233,17 +651,13 @@ static int get_code_anchor(void)
         while (n > 0) an[p++] = nb[--n];
         an[p] = 0;
         idx = sym_add(an);
-        s_syms[idx].sec = CZ_SEC_CODE;
-        s_syms[idx].flags = CZ_SYM_LOCAL;
-        s_syms[idx].val = s_cur_chk_start;
+        sym_set(idx, CZ_SEC_CODE, CZ_SYM_LOCAL, s_cur_chk_start);
         s_cur_fn_sym = idx;
         return idx;
     }
     if (s_anc_code < 0) {
         s_anc_code = sym_add(".__c0");
-        s_syms[s_anc_code].sec = CZ_SEC_CODE;
-        s_syms[s_anc_code].flags = CZ_SYM_LOCAL;
-        s_syms[s_anc_code].val = 0;
+        sym_set(s_anc_code, CZ_SEC_CODE, CZ_SYM_LOCAL, 0);
     }
     return s_anc_code;
 }
@@ -284,8 +698,8 @@ static void flush_pending_str(void)
 
 static void emit_b(unsigned char b)
 {
-    if (s_pass == 1) {
-        if (s_cap_sid >= 0) {
+    if (s_pass != 2) {
+        if (s_pass == 1 && s_cap_sid >= 0) {
             if (s_cur_sec == CZ_SEC_DATA && s_cap_len < AS_SD_LEN) {
                 s_cur_str[s_cap_len++] = b;
             } else {
@@ -322,7 +736,7 @@ static void add_rel(unsigned char type, int sym_idx)
     czf_putc(&s_frel, type);
     czf_write_u16(&s_frel, s_pc[s_cur_sec]);
     czf_write_u16(&s_frel, (unsigned int)sym_idx);
-    s_sym_used[sym_idx] = 1;
+    sym_mark_used(sym_idx);
     s_rel_cnt++;
 #else
     if (s_rel_cnt >= AS_MAX_RELS) {
@@ -333,7 +747,7 @@ static void add_rel(unsigned char type, int sym_idx)
     s_rels[s_rel_cnt].type = type;
     s_rels[s_rel_cnt].off = s_pc[s_cur_sec];
     s_rels[s_rel_cnt].sym = (unsigned int)sym_idx;
-    s_sym_used[sym_idx] = 1;
+    sym_mark_used(sym_idx);
     s_rel_cnt++;
 #endif
 }
@@ -440,15 +854,17 @@ static void eval_atom(const char **pp, ExprVal *r)
         return;
     }
     if (is_alnum_sym(*p)) {
-        char name[CZ_SYM_NAME_MAX];
-        unsigned int n = 0;
+        char name[AS_SYM_NAME_MAX];
+        unsigned int n = 0, sval = 0;
+        unsigned char ssec = 0;
         int idx;
         while (is_alnum_sym(*p)) {
-            if (n + 1 < CZ_SYM_NAME_MAX) name[n++] = *p;
+            if (n + 1 < AS_SYM_NAME_MAX) name[n++] = *p;
             p++;
         }
         name[n] = 0;
         *pp = p;
+        if (s_pass == 1 && !s_need_val) return;
         {
             unsigned int cid = 0, cval = 0;
             unsigned char csec = 0;
@@ -464,25 +880,30 @@ static void eval_atom(const char **pp, ExprVal *r)
                 } else {
                     int anc = (csec == CZ_SEC_DATA) ? get_data_anchor()
                                                     : get_code_anchor();
+                    unsigned int aval = 0;
+                    sym_get(anc, 0, 0, &aval);
                     r->sym = anc;
                     r->sec = csec;
-                    r->val = (long)cval - (long)s_syms[anc].val;
+                    r->val = (long)cval - (long)aval;
                 }
                 return;
             }
         }
         idx = sym_find(name);
         if (idx < 0) {
+            if (s_in_equ) s_equ_unres = 1;
             if (s_pass == 2) as_err("undef sym");
             return;
         }
-        if (s_syms[idx].sec == CZ_SEC_ABS) {
-            r->val = (long)s_syms[idx].val;
+        sym_get(idx, &ssec, 0, &sval);
+        if (ssec == CZ_SEC_UNDEF && s_in_equ) s_equ_unres = 1;
+        if (ssec == CZ_SEC_ABS) {
+            r->val = (long)sval;
         } else if (s_flat_bin) {
-            r->val = (long)(s_syms[idx].val + s_org);
+            r->val = (long)(sval + s_org);
         } else {
             r->sym = idx;
-            r->sec = s_syms[idx].sec;
+            r->sec = ssec;
             r->val = 0;
         }
         return;
@@ -490,17 +911,30 @@ static void eval_atom(const char **pp, ExprVal *r)
     *pp = p;
 }
 
-static void eval_expr(const char **pp, ExprVal *l)
+static int op_prec(const char *p, unsigned char *op, unsigned char *len)
+{
+    *len = 1;
+    if (*p == '*' || *p == '/' || *p == '%') { *op = (unsigned char)*p; return 5; }
+    if (*p == '+' || *p == '-') { *op = (unsigned char)*p; return 4; }
+    if (p[0] == '<' && p[1] == '<') { *op = 'L'; *len = 2; return 3; }
+    if (p[0] == '>' && p[1] == '>') { *op = 'R'; *len = 2; return 3; }
+    if (*p == '&') { *op = '&'; return 2; }
+    if (*p == '^') { *op = '^'; return 1; }
+    if (*p == '|') { *op = '|'; return 0; }
+    return -1;
+}
+
+static void eval_binop(const char **pp, ExprVal *l, int min_p)
 {
     eval_atom(pp, l);
     for (;;) {
         const char *p = skip_ws(*pp);
-        char op = *p;
+        unsigned char op = 0, oplen = 1;
+        int pr = op_prec(p, &op, &oplen);
         ExprVal r;
-        if (op != '+' && op != '-' && op != '*' && op != '/' &&
-            op != '&' && op != '|' && op != '^') break;
-        p++;
-        eval_atom(&p, &r);
+        if (pr < min_p) break;
+        p += oplen;
+        eval_binop(&p, &r, pr + 1);
         *pp = p;
         if (op == '+') {
             l->val += r.val;
@@ -508,8 +942,10 @@ static void eval_expr(const char **pp, ExprVal *l)
         } else if (op == '-') {
             if (l->sym >= 0 && r.sym >= 0 && l->sec == r.sec &&
                 l->sec != CZ_SEC_UNDEF) {
-                l->val = (long)s_syms[l->sym].val - (long)s_syms[r.sym].val +
-                         (l->val - r.val);
+                unsigned int lv = 0, rv = 0;
+                sym_get(l->sym, 0, 0, &lv);
+                sym_get(r.sym, 0, 0, &rv);
+                l->val = (long)lv - (long)rv + (l->val - r.val);
                 l->sym = -1;
                 l->sec = CZ_SEC_ABS;
             } else {
@@ -517,10 +953,20 @@ static void eval_expr(const char **pp, ExprVal *l)
             }
         } else if (op == '*') l->val *= r.val;
         else if (op == '/' && r.val != 0) l->val /= r.val;
-        else if (op == '&') l->val &= r.val;
-        else if (op == '|') l->val |= r.val;
+        else if (op == '%' && r.val != 0) l->val %= r.val;
+        else if (op == 'L') {
+            l->val = (long)((unsigned int)l->val << (unsigned int)r.val);
+        } else if (op == 'R') {
+            l->val = (long)((unsigned int)l->val >> (unsigned int)r.val);
+        } else if (op == '&') l->val &= r.val;
         else if (op == '^') l->val ^= r.val;
+        else if (op == '|') l->val |= r.val;
     }
+}
+
+static void eval_expr(const char **pp, ExprVal *l)
+{
+    eval_binop(pp, l, 0);
 }
 
 static void emit_w_expr(const ExprVal *e)
@@ -607,82 +1053,102 @@ static void trim_copy(char *dst, const char *src, unsigned int maxn)
 
 static void parse_operand(const char *raw, int prefer_cc, Operand *o)
 {
-    char buf[AS_LINE_LEN];
     int r;
 
     o->kind = OP_NONE; o->reg = 0; o->pfx = 0; o->disp = 0;
     o->ev.val = 0; o->ev.sym = -1; o->ev.sec = CZ_SEC_ABS;
-    trim_copy(buf, raw, sizeof(buf));
-    if (!buf[0]) return;
+    trim_copy(s_op_buf, raw, sizeof(s_op_buf));
+    if (!s_op_buf[0]) return;
 
-    if (buf[0] == '(') {
-        unsigned int n = cz_b_strlen(buf);
-        if (n >= 2 && buf[n - 1] == ')') {
-            char inner[AS_LINE_LEN];
+    if (s_op_buf[0] == '(') {
+        unsigned int n = cz_b_strlen(s_op_buf);
+        int depth = 0, wraps = 1, in_q = 0;
+        unsigned int k;
+        if (n >= 2 && s_op_buf[n - 1] == ')') {
+            for (k = 0; k < n - 1; k++) {
+                if (s_op_buf[k] == '\'' || s_op_buf[k] == '"') {
+                    if (!in_q) in_q = s_op_buf[k];
+                    else if (in_q == s_op_buf[k]) in_q = 0;
+                } else if (!in_q) {
+                    if (s_op_buf[k] == '(') depth++;
+                    else if (s_op_buf[k] == ')') {
+                        depth--;
+                        if (depth == 0) { wraps = 0; break; }
+                    }
+                }
+            }
+        } else {
+            wraps = 0;
+        }
+        if (wraps) {
             const char *p;
-            buf[n - 1] = 0;
-            trim_copy(inner, buf + 1, sizeof(inner));
-            if (cz_b_stricmp(inner, "HL") == 0) {
+            s_op_buf[n - 1] = 0;
+            trim_copy(s_op_in, s_op_buf + 1, sizeof(s_op_in));
+            if (cz_b_stricmp(s_op_in, "HL") == 0) {
                 o->kind = OP_INDHL; o->reg = 6; return;
             }
-            if (cz_b_stricmp(inner, "BC") == 0) {
+            if (cz_b_stricmp(s_op_in, "BC") == 0) {
                 o->kind = OP_INDBC; return;
             }
-            if (cz_b_stricmp(inner, "DE") == 0) {
+            if (cz_b_stricmp(s_op_in, "DE") == 0) {
                 o->kind = OP_INDDE; return;
             }
-            if (cz_b_stricmp(inner, "SP") == 0) {
+            if (cz_b_stricmp(s_op_in, "SP") == 0) {
                 o->kind = OP_INDSP; return;
             }
-            if (cz_b_stricmp(inner, "C") == 0) {
+            if (cz_b_stricmp(s_op_in, "C") == 0) {
                 o->kind = OP_INDC; return;
             }
-            if (cz_b_stricmp(inner, "IX") == 0 ||
-                cz_b_stricmp(inner, "IY") == 0) {
+            if (cz_b_stricmp(s_op_in, "IX") == 0 ||
+                cz_b_stricmp(s_op_in, "IY") == 0) {
                 o->kind = OP_INDIX; o->reg = 6;
-                o->pfx = (cz_b_toupper(inner[1]) == 'X') ? 0xDD : 0xFD;
+                o->pfx = (cz_b_toupper(s_op_in[1]) == 'X') ? 0xDD : 0xFD;
                 o->disp = 0;
                 return;
             }
-            if ((cz_b_toupper(inner[0]) == 'I') &&
-                (cz_b_toupper(inner[1]) == 'X' ||
-                 cz_b_toupper(inner[1]) == 'Y')) {
-                const char *q = skip_ws(inner + 2);
+            if ((cz_b_toupper(s_op_in[0]) == 'I') &&
+                (cz_b_toupper(s_op_in[1]) == 'X' ||
+                 cz_b_toupper(s_op_in[1]) == 'Y')) {
+                const char *q = skip_ws(s_op_in + 2);
                 if (*q == '+' || *q == '-') {
                     ExprVal d;
                     eval_expr(&q, &d);
                     o->kind = OP_INDIX; o->reg = 6;
-                    o->pfx = (cz_b_toupper(inner[1]) == 'X') ? 0xDD : 0xFD;
+                    o->pfx = (cz_b_toupper(s_op_in[1]) == 'X') ? 0xDD : 0xFD;
                     o->disp = (signed char)d.val;
                     return;
                 }
             }
-            p = inner;
+            p = s_op_in;
             o->kind = OP_MEM;
             eval_expr(&p, &o->ev);
             return;
         }
     }
 
-    if (cz_b_stricmp(buf, "AF'") == 0) { o->kind = OP_AFP; return; }
+    if (cz_b_stricmp(s_op_buf, "AF'") == 0) { o->kind = OP_AFP; return; }
     if (prefer_cc) {
-        r = parse_cc_name(buf);
+        r = parse_cc_name(s_op_buf);
         if (r >= 0) { o->kind = OP_CC; o->reg = (unsigned char)r; return; }
     }
-    r = parse_reg16_name(buf);
+    r = parse_reg16_name(s_op_buf);
     if (r >= 0) {
         o->kind = OP_REG16; o->reg = (unsigned char)r;
         if (r == 5) o->pfx = 0xDD;
         else if (r == 6) o->pfx = 0xFD;
         return;
     }
-    r = parse_reg8_name(buf);
+    r = parse_reg8_name(s_op_buf);
     if (r >= 0) { o->kind = OP_REG8; o->reg = (unsigned char)r; return; }
-    if (cz_b_stricmp(buf, "I") == 0) { o->kind = OP_IR; o->reg = 0; return; }
-    if (cz_b_stricmp(buf, "R") == 0) { o->kind = OP_IR; o->reg = 1; return; }
+    if (cz_b_stricmp(s_op_buf, "I") == 0) {
+        o->kind = OP_IR; o->reg = 0; return;
+    }
+    if (cz_b_stricmp(s_op_buf, "R") == 0) {
+        o->kind = OP_IR; o->reg = 1; return;
+    }
 
     {
-        const char *p = buf;
+        const char *p = s_op_buf;
         o->kind = OP_IMM;
         eval_expr(&p, &o->ev);
     }
@@ -730,10 +1196,13 @@ static void emit_jr_target(const ExprVal *ev)
     if (s_pass == 2) {
         long target;
         if (ev->sym >= 0) {
-            if (s_syms[ev->sym].sec != s_cur_sec) {
+            unsigned char ssec = 0;
+            unsigned int sval = 0;
+            sym_get(ev->sym, &ssec, 0, &sval);
+            if (ssec != s_cur_sec) {
                 as_err("JR cross-sec");
             }
-            target = (long)s_syms[ev->sym].val + ev->val;
+            target = (long)sval + ev->val;
         } else {
             target = ev->val - (long)s_org;
         }
@@ -759,12 +1228,12 @@ static void split_ops(const char *s, char *a, char *b)
             else if (*p == ')' && depth > 0) depth--;
             else if (*p == ',' && depth == 0) { p++; break; }
         }
-        if (na + 1 < AS_LINE_LEN) a[na++] = *p;
+        if (na + 1 < AS_OP_LEN) a[na++] = *p;
         p++;
     }
     a[na] = 0;
     while (*p) {
-        if (nb + 1 < AS_LINE_LEN) b[nb++] = *p;
+        if (nb + 1 < AS_OP_LEN) b[nb++] = *p;
         p++;
     }
     b[nb] = 0;
@@ -818,6 +1287,16 @@ static void assemble_ld(Operand *d, Operand *s)
             emit_b(0xED); emit_b(d->reg ? 0x4F : 0x47); return;
         }
     }
+    /* z88dk-z80asm synthetic LD (DE),r and LD r,(DE) via EX DE,HL */
+    if (d->kind == OP_INDDE && s->kind == OP_REG8) {
+        emit_b(0xEB); emit_b((unsigned char)(0x70 | s->reg)); emit_b(0xEB);
+        return;
+    }
+    if (d->kind == OP_REG8 && s->kind == OP_INDDE) {
+        emit_b(0xEB); emit_b((unsigned char)(0x46 | (d->reg << 3)));
+        emit_b(0xEB);
+        return;
+    }
     /* 16-bit immediate / memory / SP */
     if (d->kind == OP_REG16 && s->kind == OP_IMM) {
         if (d->pfx) { emit_b(d->pfx); emit_b(0x21); }
@@ -848,11 +1327,11 @@ static void assemble_ld(Operand *d, Operand *s)
 
 static void assemble_insn(const char *mnem, const char *ops)
 {
-    char sa[AS_LINE_LEN], sb[AS_LINE_LEN];
     Operand a, b;
+    char c0 = cz_b_toupper(mnem[0]);
 
-    /* 0-operand table */
-    {
+    /* 0-operand table: only scan when operand string is empty */
+    if (!ops[0]) {
         static const char * const z0n[] = {
             "NOP", "HALT", "DI", "EI", "EXX", "RLCA", "RRCA", "RLA",
             "RRA", "DAA", "CPL", "SCF", "CCF", 0
@@ -874,27 +1353,32 @@ static void assemble_insn(const char *mnem, const char *ops)
             0x83, 0x8B, 0x93, 0x9B, 0x76
         };
         unsigned int i;
+        if (c0 == 'R' && cz_b_stricmp(mnem, "RET") == 0) {
+            emit_b(0xC9); return;
+        }
         for (i = 0; z0n[i]; i++) {
-            if (cz_b_stricmp(mnem, z0n[i]) == 0) { emit_b(z0c[i]); return; }
+            if (z0n[i][0] == c0 && cz_b_stricmp(mnem, z0n[i]) == 0) {
+                emit_b(z0c[i]); return;
+            }
         }
         for (i = 0; ed0n[i]; i++) {
-            if (cz_b_stricmp(mnem, ed0n[i]) == 0) {
+            if (ed0n[i][0] == c0 && cz_b_stricmp(mnem, ed0n[i]) == 0) {
                 if (i >= 19) s_obj_flags |= CZ_FLG_Z180;
                 emit_b(0xED); emit_b(ed0c[i]); return;
             }
         }
     }
 
-    split_ops(ops, sa, sb);
+    split_ops(ops, s_op_a, s_op_b);
 
-    if (cz_b_stricmp(mnem, "LD") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+    if (c0 == 'L' && cz_b_toupper(mnem[1]) == 'D' && mnem[2] == 0) {
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         assemble_ld(&a, &b);
         return;
     }
     if (cz_b_stricmp(mnem, "PUSH") == 0 || cz_b_stricmp(mnem, "POP") == 0) {
         int is_push = (cz_b_toupper(mnem[1]) == 'U');
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         if (a.kind == OP_REG16) {
             if (a.pfx) { emit_b(a.pfx); emit_b(is_push ? 0xE5 : 0xE1); }
             else {
@@ -906,7 +1390,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         as_err("bad PUSH/POP"); return;
     }
     if (cz_b_stricmp(mnem, "EX") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         if (a.kind == OP_REG16 && a.reg == 1 && b.kind == OP_REG16 &&
             b.reg == 2) { emit_b(0xEB); return; }
         if (a.kind == OP_REG16 && a.reg == 4 && b.kind == OP_AFP) {
@@ -920,7 +1404,7 @@ static void assemble_insn(const char *mnem, const char *ops)
     }
     if (cz_b_stricmp(mnem, "INC") == 0 || cz_b_stricmp(mnem, "DEC") == 0) {
         int is_dec = (cz_b_toupper(mnem[0]) == 'D');
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         if (a.kind == OP_REG16) {
             if (a.pfx) { emit_b(a.pfx); emit_b(is_dec ? 0x2B : 0x23); }
             else emit_b((unsigned char)((is_dec ? 0x0B : 0x03) |
@@ -939,7 +1423,7 @@ static void assemble_insn(const char *mnem, const char *ops)
     }
     if (cz_b_stricmp(mnem, "ADD") == 0 || cz_b_stricmp(mnem, "ADC") == 0 ||
         cz_b_stricmp(mnem, "SBC") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         if (a.kind == OP_REG16 && b.kind == OP_REG16) {
             unsigned char br = (b.reg >= 5) ? 2 : b.reg;
             if (cz_b_stricmp(mnem, "ADD") == 0) {
@@ -965,18 +1449,18 @@ static void assemble_insn(const char *mnem, const char *ops)
         else if (cz_b_toupper(mnem[0]) == 'X') g = 5;
         else if (cz_b_toupper(mnem[0]) == 'O') g = 6;
         else if (cz_b_toupper(mnem[0]) == 'C') g = 7;
-        parse_operand(sb[0] ? sb : sa, 0, &a);
+        parse_operand(s_op_b[0] ? s_op_b : s_op_a, 0, &a);
         emit_alu8(g, &a);
         return;
     }
     if (cz_b_stricmp(mnem, "JP") == 0) {
-        if (sb[0]) {
-            parse_operand(sa, 1, &a); parse_operand(sb, 0, &b);
+        if (s_op_b[0]) {
+            parse_operand(s_op_a, 1, &a); parse_operand(s_op_b, 0, &b);
             emit_b((unsigned char)(0xC2 | (a.reg << 3)));
             emit_w_expr(&b.ev);
             return;
         }
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         if (a.kind == OP_INDHL) { emit_b(0xE9); return; }
         if (a.kind == OP_INDIX && a.disp == 0) {
             emit_b(a.pfx); emit_b(0xE9); return;
@@ -984,36 +1468,36 @@ static void assemble_insn(const char *mnem, const char *ops)
         emit_b(0xC3); emit_w_expr(&a.ev); return;
     }
     if (cz_b_stricmp(mnem, "JR") == 0) {
-        if (sb[0]) {
-            parse_operand(sa, 1, &a); parse_operand(sb, 0, &b);
+        if (s_op_b[0]) {
+            parse_operand(s_op_a, 1, &a); parse_operand(s_op_b, 0, &b);
             emit_b((unsigned char)(0x20 | (a.reg << 3)));
             emit_jr_target(&b.ev);
             return;
         }
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         emit_b(0x18); emit_jr_target(&a.ev); return;
     }
     if (cz_b_stricmp(mnem, "DJNZ") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         emit_b(0x10); emit_jr_target(&a.ev); return;
     }
     if (cz_b_stricmp(mnem, "CALL") == 0) {
-        if (sb[0]) {
-            parse_operand(sa, 1, &a); parse_operand(sb, 0, &b);
+        if (s_op_b[0]) {
+            parse_operand(s_op_a, 1, &a); parse_operand(s_op_b, 0, &b);
             emit_b((unsigned char)(0xC4 | (a.reg << 3)));
             emit_w_expr(&b.ev);
             return;
         }
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         emit_b(0xCD); emit_w_expr(&a.ev); return;
     }
     if (cz_b_stricmp(mnem, "RET") == 0) {
-        if (!sa[0]) { emit_b(0xC9); return; }
-        parse_operand(sa, 1, &a);
+        if (!s_op_a[0]) { emit_b(0xC9); return; }
+        parse_operand(s_op_a, 1, &a);
         emit_b((unsigned char)(0xC0 | (a.reg << 3))); return;
     }
     if (cz_b_stricmp(mnem, "RST") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         emit_b((unsigned char)(0xC7 | (a.ev.val & 0x38))); return;
     }
     /* CB rotates/shifts */
@@ -1024,7 +1508,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         unsigned int i;
         for (i = 0; i < 8; i++) {
             if (cbn[i] && cz_b_stricmp(mnem, cbn[i]) == 0) {
-                parse_operand(sa, 0, &a);
+                parse_operand(s_op_a, 0, &a);
                 emit_cb_op((unsigned char)(i << 3), &a);
                 return;
             }
@@ -1034,12 +1518,12 @@ static void assemble_insn(const char *mnem, const char *ops)
         cz_b_stricmp(mnem, "SET") == 0) {
         unsigned char base = (cz_b_toupper(mnem[0]) == 'B') ? 0x40 :
                              ((cz_b_toupper(mnem[0]) == 'R') ? 0x80 : 0xC0);
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         emit_cb_op((unsigned char)(base | ((a.ev.val & 7) << 3)), &b);
         return;
     }
     if (cz_b_stricmp(mnem, "IN") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         if (b.kind == OP_INDC && a.kind == OP_REG8) {
             emit_b(0xED); emit_b((unsigned char)(0x40 | (a.reg << 3)));
             return;
@@ -1050,7 +1534,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         as_err("bad IN"); return;
     }
     if (cz_b_stricmp(mnem, "OUT") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         if (a.kind == OP_INDC && b.kind == OP_REG8) {
             emit_b(0xED); emit_b((unsigned char)(0x41 | (b.reg << 3)));
             return;
@@ -1061,19 +1545,19 @@ static void assemble_insn(const char *mnem, const char *ops)
         as_err("bad OUT"); return;
     }
     if (cz_b_stricmp(mnem, "IM") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         emit_b(0xED);
         emit_b(a.ev.val == 0 ? 0x46 : (a.ev.val == 1 ? 0x56 : 0x5E));
         return;
     }
     if (cz_b_stricmp(mnem, "MLT") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         s_obj_flags |= CZ_FLG_Z180;
         emit_b(0xED); emit_b((unsigned char)(0x4C | (a.reg << 4)));
         return;
     }
     if (cz_b_stricmp(mnem, "TST") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         s_obj_flags |= CZ_FLG_Z180;
         if (a.kind == OP_REG8 || a.kind == OP_INDHL) {
             emit_b(0xED); emit_b((unsigned char)(0x04 | (a.reg << 3)));
@@ -1087,14 +1571,14 @@ static void assemble_insn(const char *mnem, const char *ops)
         as_err("bad TST"); return;
     }
     if (cz_b_stricmp(mnem, "TSTIO") == 0) {
-        parse_operand(sa, 0, &a);
+        parse_operand(s_op_a, 0, &a);
         s_obj_flags |= CZ_FLG_Z180;
         emit_b(0xED); emit_b(0x74);
         emit_b((unsigned char)(a.ev.val & 0xFF));
         return;
     }
     if (cz_b_stricmp(mnem, "IN0") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         s_obj_flags |= CZ_FLG_Z180;
         if (a.kind == OP_REG8 && b.kind == OP_MEM) {
             emit_b(0xED); emit_b((unsigned char)(a.reg << 3));
@@ -1104,7 +1588,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         as_err("bad IN0"); return;
     }
     if (cz_b_stricmp(mnem, "OUT0") == 0) {
-        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        parse_operand(s_op_a, 0, &a); parse_operand(s_op_b, 0, &b);
         s_obj_flags |= CZ_FLG_Z180;
         if (a.kind == OP_MEM && b.kind == OP_REG8) {
             emit_b(0xED); emit_b((unsigned char)(0x01 | (b.reg << 3)));
@@ -1154,10 +1638,247 @@ static void parse_dw_list(const char *p)
     }
 }
 
+static int cond_active(void)
+{
+    if (s_if_sp == 0) return 1;
+    return s_if_act[s_if_sp - 1] != 0;
+}
+
+static int handle_cond(const char *tok, const char *p)
+{
+    int is_ifdef = (cz_b_stricmp(tok, "IFDEF") == 0);
+    int is_ifndef = (cz_b_stricmp(tok, "IFNDEF") == 0);
+    if (is_ifdef || is_ifndef) {
+        unsigned char par = (unsigned char)cond_active();
+        unsigned char taken = 0;
+        if (s_if_sp >= AS_IF_MAX) {
+            as_err("IFDEF nesting");
+            return 1;
+        }
+        if (par) {
+            if (s_pass != 1 && s_if_seq < (unsigned int)(AS_IF_HIST_SZ * 8)) {
+                taken = (unsigned char)
+                    ((s_if_hist[s_if_seq >> 3] >> (s_if_seq & 7U)) & 1U);
+            } else {
+                char sym[AS_SYM_NAME_MAX];
+                unsigned int n = 0;
+                int defd;
+                while (is_alnum_sym(*p)) {
+                    if (n + 1 < AS_SYM_NAME_MAX) sym[n++] = *p;
+                    p++;
+                }
+                sym[n] = 0;
+                defd = (sym_find(sym) >= 0) ? 1 : 0;
+                taken = (unsigned char)(is_ifdef ? defd : !defd);
+                if (s_pass == 1 &&
+                    s_if_seq < (unsigned int)(AS_IF_HIST_SZ * 8)) {
+                    if (taken) {
+                        s_if_hist[s_if_seq >> 3] |=
+                            (unsigned char)(1U << (s_if_seq & 7U));
+                    } else {
+                        s_if_hist[s_if_seq >> 3] &=
+                            (unsigned char)~(1U << (s_if_seq & 7U));
+                    }
+                }
+            }
+            s_if_seq++;
+        }
+        s_if_par[s_if_sp] = par;
+        s_if_act[s_if_sp] = (unsigned char)(par && taken);
+        s_if_else[s_if_sp] = 0;
+        s_if_sp++;
+        return 1;
+    }
+    if (cz_b_stricmp(tok, "ELSE") == 0) {
+        if (s_if_sp == 0 || s_if_else[s_if_sp - 1]) {
+            as_err("unexpected ELSE");
+            return 1;
+        }
+        s_if_else[s_if_sp - 1] = 1;
+        if (s_if_par[s_if_sp - 1]) {
+            s_if_act[s_if_sp - 1] = (unsigned char)(!s_if_act[s_if_sp - 1]);
+        }
+        return 1;
+    }
+    if (cz_b_stricmp(tok, "ENDIF") == 0) {
+        if (s_if_sp == 0) {
+            as_err("unexpected ENDIF");
+            return 1;
+        }
+        s_if_sp--;
+        return 1;
+    }
+    return 0;
+}
+
+static void cat_path(char *dst, const char *a, const char *b,
+                     unsigned int maxn)
+{
+    unsigned int na;
+    cz_b_strcpy(dst, a, maxn);
+    na = cz_b_strlen(dst);
+    if (na < maxn) cz_b_strcpy(dst + na, b, maxn - na);
+}
+
+#ifdef __CPM__
+static int rel_matches(const char *rhs, const char *inc_p)
+{
+    unsigned int lr, li;
+    if (cz_b_stricmp(rhs, inc_p) == 0) return 1;
+    lr = cz_b_strlen(rhs);
+    li = cz_b_strlen(inc_p);
+    if (lr > li && rhs[lr - li - 1] == '/' &&
+        cz_b_stricmp(rhs + lr - li, inc_p) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int lookup_files_git(const char *inc_p, char *out_cpm,
+                            unsigned int maxn)
+{
+    CzFile gf;
+    char gpath[32];
+    unsigned int n = 0;
+    int c;
+
+    cat_path(gpath, s_base_dir, "FILES.GIT", sizeof(gpath));
+    if (!czf_open_r(&gf, gpath)) {
+        if (!s_base_dir[0] || !czf_open_r(&gf, "FILES.GIT")) return 0;
+    }
+    for (;;) {
+        c = czf_getc(&gf);
+        if (c == '\r') continue;
+        if (c == '\n' || c == 0x1A || c < 0) {
+            s_op_buf[n] = 0;
+            if (n > 2 && s_op_buf[0] != ';' && s_op_buf[0] != '[') {
+                char *eq = s_op_buf;
+                while (*eq && *eq != '=') eq++;
+                if (*eq == '=') {
+                    *eq = 0;
+                    if (rel_matches(eq + 1, inc_p)) {
+                        cz_b_strcpy(out_cpm, s_op_buf, maxn);
+                        czf_close(&gf, 0);
+                        return 1;
+                    }
+                }
+            }
+            n = 0;
+            if (c == 0x1A || c < 0) break;
+        } else if (n + 1 < sizeof(s_op_buf)) {
+            s_op_buf[n++] = (char)c;
+        }
+    }
+    czf_close(&gf, 0);
+    return 0;
+}
+
+static const char *cpm_hal_alias(const char *base)
+{
+    if (cz_b_stricmp(base, "hal_cpm_memory.asm") == 0) return "HAL_MEM.ASM";
+    if (cz_b_stricmp(base, "hal_cpm_storage.asm") == 0) return "HAL_STOR.ASM";
+    if (cz_b_stricmp(base, "hal_cpm_console.asm") == 0) return "HAL_CON.ASM";
+    return 0;
+}
+#endif
+
+static void push_include(const char *arg)
+{
+    char inc_p[96], cand[128], base[32];
+    const char *p = skip_ws(arg);
+    unsigned int n = 0;
+    char q = 0;
+    int ok = 0;
+
+    if (s_inc_sp + 1 >= AS_INC_MAX) {
+        as_err("INCLUDE depth");
+        return;
+    }
+    if (*p == '"' || *p == '\'') q = *p++;
+    while (*p) {
+        if (q) {
+            if (*p == q) break;
+        } else if (*p == ' ' || *p == '\t') {
+            break;
+        }
+        if (n + 1 < sizeof(inc_p)) inc_p[n++] = *p;
+        p++;
+    }
+    inc_p[n] = 0;
+    if (!inc_p[0]) {
+        as_err("bad INCLUDE");
+        return;
+    }
+
+#ifdef __CPM__
+    {
+        char mapped[24];
+        const char *alias;
+        if (lookup_files_git(inc_p, mapped, sizeof(mapped))) {
+            cat_path(cand, s_base_dir, mapped, sizeof(cand));
+            ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+        cz_b_basename(inc_p, base, sizeof(base));
+        if (!ok) {
+            alias = cpm_hal_alias(base);
+            if (alias) {
+                cat_path(cand, s_base_dir, alias, sizeof(cand));
+                ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+            }
+        }
+        if (!ok) {
+            cat_path(cand, s_base_dir, base, sizeof(cand));
+            ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+        if (!ok && s_inc_dir && s_inc_dir[0]) {
+            cat_path(cand, s_inc_dir, base, sizeof(cand));
+            ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+        if (!ok && cz_b_stricmp(base, "se_version.inc") == 0) {
+            cat_path(cand, s_base_dir, "SE_VER.INC", sizeof(cand));
+            ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+    }
+#else
+    if (!ok && s_inc_dir && s_inc_dir[0]) {
+        char tmp[128];
+        cat_path(tmp, s_inc_dir, "/", sizeof(tmp));
+        cat_path(cand, tmp, inc_p, sizeof(cand));
+        ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+    }
+    if (!ok && s_base_dir[0]) {
+        cat_path(cand, s_base_dir, inc_p, sizeof(cand));
+        ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+    }
+    if (!ok) {
+        ok = czf_open_r(inc_slot(s_inc_sp + 1), inc_p);
+    }
+    if (!ok) {
+        cz_b_basename(inc_p, base, sizeof(base));
+        if (cz_b_stricmp(base, "se_version.inc") == 0) {
+            cat_path(cand, s_base_dir, "SE_VER.INC", sizeof(cand));
+            ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+    }
+#endif
+    if (!ok) {
+        cz_con_puts("SEZAS: cannot INCLUDE ");
+        cz_con_puts(inc_p);
+        cz_con_putc('\n');
+        s_err_cnt++;
+        return;
+    }
+    s_inc_ln[s_inc_sp] = s_line_no;
+    s_inc_sp++;
+    s_line_no = 0;
+    if (s_flat_bin) cz_con_putc('.');
+}
+
 static void process_line(char *line)
 {
     char *p;
     char tok[32];
+    char c0;
     unsigned int n;
     int in_str = 0;
 
@@ -1175,15 +1896,29 @@ static void process_line(char *line)
     p = (char *)skip_ws(line);
     if (!*p) return;
 
+    /* Handle conditional directives before skipping inactive branches */
+    c0 = cz_b_toupper(*p);
+    if (c0 == 'I' || c0 == 'E') {
+        char *q = p;
+        n = 0;
+        while (*q && *q != ' ' && *q != '\t') {
+            if (n + 1 < sizeof(tok)) tok[n++] = *q;
+            q++;
+        }
+        tok[n] = 0;
+        if (handle_cond(tok, skip_ws(q))) return;
+    }
+    if (!cond_active()) return;
+
     /* Check label: or LABEL EQU expr */
     {
         char *q = p;
         while (is_alnum_sym(*q)) q++;
         if (*q == ':') {
-            char lname[CZ_SYM_NAME_MAX];
+            char lname[AS_SYM_NAME_MAX];
             unsigned int ln = (unsigned int)(q - p), cid = 0;
             int idx, ck;
-            if (ln >= CZ_SYM_NAME_MAX) ln = CZ_SYM_NAME_MAX - 1;
+            if (ln >= AS_SYM_NAME_MAX) ln = AS_SYM_NAME_MAX - 1;
             for (n = 0; n < ln; n++) lname[n] = p[n];
             lname[ln] = 0;
             ck = parse_compact_lbl(lname, &cid);
@@ -1199,8 +1934,7 @@ static void process_line(char *line)
                     clbl_set(ck, cid, s_pc[CZ_SEC_CODE]);
                 } else {
                     idx = sym_add(lname);
-                    s_syms[idx].sec = s_cur_sec;
-                    s_syms[idx].val = s_pc[s_cur_sec];
+                    sym_set_def(idx, s_cur_sec, s_pc[s_cur_sec]);
                 }
             } else {
                 if (ck == 4 && s_cur_sec == CZ_SEC_DATA) {
@@ -1212,9 +1946,14 @@ static void process_line(char *line)
                         s_cur_fn_sym < 0 && !s_cur_chk_bnk &&
                         s_pc[CZ_SEC_CODE] == s_cur_chk_start) {
                         idx = sym_find(lname);
-                        if (idx >= 0 && s_syms[idx].sec == CZ_SEC_CODE &&
-                            s_syms[idx].val == s_cur_chk_start) {
-                            s_cur_fn_sym = idx;
+                        if (idx >= 0) {
+                            unsigned char ssec = 0;
+                            unsigned int sval = 0;
+                            sym_get(idx, &ssec, 0, &sval);
+                            if (ssec == CZ_SEC_CODE &&
+                                sval == s_cur_chk_start) {
+                                s_cur_fn_sym = idx;
+                            }
                         }
                     }
                 }
@@ -1226,18 +1965,32 @@ static void process_line(char *line)
             if ((cz_b_toupper(r[0]) == 'E') && (cz_b_toupper(r[1]) == 'Q') &&
                 (cz_b_toupper(r[2]) == 'U') &&
                 (r[3] == ' ' || r[3] == '\t')) {
-                char lname[CZ_SYM_NAME_MAX];
+                char lname[AS_SYM_NAME_MAX];
                 unsigned int ln = (unsigned int)(q - p);
                 const char *ep = r + 3;
                 ExprVal ev;
                 int idx;
+                s_in_equ = 1;
+                s_equ_unres = 0;
+                s_need_val = 1;
                 eval_expr(&ep, &ev);
-                if (ln >= CZ_SYM_NAME_MAX) ln = CZ_SYM_NAME_MAX - 1;
+                s_need_val = 0;
+                s_in_equ = 0;
+                if (ln >= AS_SYM_NAME_MAX) ln = AS_SYM_NAME_MAX - 1;
                 for (n = 0; n < ln; n++) lname[n] = p[n];
                 lname[ln] = 0;
                 idx = sym_add(lname);
-                s_syms[idx].sec = CZ_SEC_ABS;
-                s_syms[idx].val = (unsigned int)(ev.val & 0xFFFF);
+                sym_set_def(idx, CZ_SEC_ABS, (unsigned int)(ev.val & 0xFFFF));
+                if (s_pass == 1 && s_equ_unres) {
+                    if (s_dequ_cnt < AS_DEQU_MAX) {
+                        s_llbl_u.dequ.idx[s_dequ_cnt] = idx;
+                        trim_copy(s_llbl_u.dequ.expr[s_dequ_cnt], r + 3,
+                                  AS_DEQU_LEN);
+                        s_dequ_cnt++;
+                    } else {
+                        s_equ_ovf = 1;
+                    }
+                }
                 return;
             }
         }
@@ -1251,9 +2004,47 @@ static void process_line(char *line)
     }
     tok[n] = 0;
     p = (char *)skip_ws(p);
+    c0 = cz_b_toupper(tok[0]);
 
-    if (cz_b_stricmp(tok, ".SECTION") == 0 ||
-        cz_b_stricmp(tok, "SECTION") == 0) {
+    if (c0 == 'D' &&
+        (cz_b_stricmp(tok, "DB") == 0 || cz_b_stricmp(tok, "DEFB") == 0)) {
+        parse_db_list(p);
+        return;
+    }
+    if (c0 == 'D' &&
+        (cz_b_stricmp(tok, "DW") == 0 || cz_b_stricmp(tok, "DEFW") == 0)) {
+        flush_pending_str();
+        s_skip_dup = 0;
+        parse_dw_list(p);
+        return;
+    }
+    if (c0 == 'D' &&
+        (cz_b_stricmp(tok, "DS") == 0 || cz_b_stricmp(tok, "DEFS") == 0)) {
+        const char *ep = p;
+        ExprVal cnt, fev;
+        unsigned char fill = 0;
+        unsigned int k;
+        flush_pending_str();
+        s_skip_dup = 0;
+        s_need_val = 1;
+        eval_expr(&ep, &cnt);
+        ep = skip_ws(ep);
+        if (*ep == ',') {
+            ep++;
+            eval_expr(&ep, &fev);
+            fill = (unsigned char)(fev.val & 0xFF);
+        }
+        s_need_val = 0;
+        if (s_cur_sec == CZ_SEC_BSS) {
+            s_pc[CZ_SEC_BSS] += (unsigned int)cnt.val;
+        } else {
+            for (k = 0; k < (unsigned int)cnt.val; k++) emit_b(fill);
+        }
+        return;
+    }
+    if ((c0 == '.' || c0 == 'S') &&
+        (cz_b_stricmp(tok, ".SECTION") == 0 ||
+         cz_b_stricmp(tok, "SECTION") == 0)) {
         char sn[32];
         int is_sub = 0, is_bnk = 0;
         flush_pending_str();
@@ -1312,37 +2103,37 @@ static void process_line(char *line)
         }
         return;
     }
-    if (cz_b_stricmp(tok, ".DBGF") == 0) {
+    if (c0 == '.' && cz_b_stricmp(tok, ".DBGF") == 0) {
         if (s_pass == 2) {
             char fn[32];
             unsigned int flen, k;
             trim_copy(fn, p, sizeof(fn));
             flen = cz_b_strlen(fn);
             if (s_dbg_len + 2 + flen <= AS_MAX_DBG) {
-                s_dbg_buf[s_dbg_len++] = 0x01;
-                s_dbg_buf[s_dbg_len++] = (unsigned char)flen;
+                s_aux_u.dbg_buf[s_dbg_len++] = 0x01;
+                s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)flen;
                 for (k = 0; k < flen; k++) {
-                    s_dbg_buf[s_dbg_len++] = (unsigned char)fn[k];
+                    s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)fn[k];
                 }
             }
         }
         return;
     }
-    if (cz_b_stricmp(tok, ".DBGL") == 0) {
+    if (c0 == '.' && cz_b_stricmp(tok, ".DBGL") == 0) {
         if (s_pass == 2 && s_dbg_len + 5 <= AS_MAX_DBG) {
             unsigned int ln = 0, pc = s_pc[CZ_SEC_CODE];
             while (*p >= '0' && *p <= '9') {
                 ln = ln * 10 + (unsigned int)(*p++ - '0');
             }
-            s_dbg_buf[s_dbg_len++] = 0x02;
-            s_dbg_buf[s_dbg_len++] = (unsigned char)(pc & 0xFF);
-            s_dbg_buf[s_dbg_len++] = (unsigned char)((pc >> 8) & 0xFF);
-            s_dbg_buf[s_dbg_len++] = (unsigned char)(ln & 0xFF);
-            s_dbg_buf[s_dbg_len++] = (unsigned char)((ln >> 8) & 0xFF);
+            s_aux_u.dbg_buf[s_dbg_len++] = 0x02;
+            s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)(pc & 0xFF);
+            s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)((pc >> 8) & 0xFF);
+            s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)(ln & 0xFF);
+            s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)((ln >> 8) & 0xFF);
         }
         return;
     }
-    if (cz_b_stricmp(tok, ".DBGV") == 0) {
+    if (c0 == '.' && cz_b_stricmp(tok, ".DBGV") == 0) {
         if (s_pass == 2) {
             char vn[20], loc[12];
             unsigned int vlen = 0, ty = 0, lk = 0, k;
@@ -1371,84 +2162,93 @@ static void process_line(char *line)
             }
             if (s_dbg_len + 8 + vlen <= AS_MAX_DBG) {
                 unsigned int uo = (unsigned int)off;
-                s_dbg_buf[s_dbg_len++] = 0x03;
-                s_dbg_buf[s_dbg_len++] = (unsigned char)(s_dbg_fn_pc & 0xFF);
-                s_dbg_buf[s_dbg_len++] =
+                s_aux_u.dbg_buf[s_dbg_len++] = 0x03;
+                s_aux_u.dbg_buf[s_dbg_len++] =
+                    (unsigned char)(s_dbg_fn_pc & 0xFF);
+                s_aux_u.dbg_buf[s_dbg_len++] =
                     (unsigned char)((s_dbg_fn_pc >> 8) & 0xFF);
-                s_dbg_buf[s_dbg_len++] = (unsigned char)ty;
-                s_dbg_buf[s_dbg_len++] = (unsigned char)lk;
-                s_dbg_buf[s_dbg_len++] = (unsigned char)(uo & 0xFF);
-                s_dbg_buf[s_dbg_len++] = (unsigned char)((uo >> 8) & 0xFF);
-                s_dbg_buf[s_dbg_len++] = (unsigned char)vlen;
+                s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)ty;
+                s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)lk;
+                s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)(uo & 0xFF);
+                s_aux_u.dbg_buf[s_dbg_len++] =
+                    (unsigned char)((uo >> 8) & 0xFF);
+                s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)vlen;
                 for (k = 0; k < vlen; k++) {
-                    s_dbg_buf[s_dbg_len++] = (unsigned char)vn[k];
+                    s_aux_u.dbg_buf[s_dbg_len++] = (unsigned char)vn[k];
                 }
             }
         }
         return;
     }
-    if (cz_b_stricmp(tok, ".PUBLIC") == 0 ||
-        cz_b_stricmp(tok, "PUBLIC") == 0 ||
-        cz_b_stricmp(tok, "GLOBAL") == 0) {
-        char sn[CZ_SYM_NAME_MAX];
+    if ((c0 == '.' || c0 == 'P' || c0 == 'G') &&
+        (cz_b_stricmp(tok, ".PUBLIC") == 0 ||
+         cz_b_stricmp(tok, "PUBLIC") == 0 ||
+         cz_b_stricmp(tok, "GLOBAL") == 0)) {
+        char sn[AS_SYM_NAME_MAX];
         int idx;
         trim_copy(sn, p, sizeof(sn));
         idx = sym_add(sn);
-        s_syms[idx].flags = CZ_SYM_GLOBAL;
-        s_sym_used[idx] = 1;
+        sym_set_flags(idx, CZ_SYM_GLOBAL);
+        sym_mark_used(idx);
         return;
     }
-    if (cz_b_stricmp(tok, ".EXTERN") == 0 ||
-        cz_b_stricmp(tok, "EXTERN") == 0 ||
-        cz_b_stricmp(tok, "EXTRN") == 0) {
-        char sn[CZ_SYM_NAME_MAX];
+    if ((c0 == '.' || c0 == 'E') &&
+        (cz_b_stricmp(tok, ".EXTERN") == 0 ||
+         cz_b_stricmp(tok, "EXTERN") == 0 ||
+         cz_b_stricmp(tok, "EXTRN") == 0)) {
+        char sn[AS_SYM_NAME_MAX];
+        unsigned char ssec = CZ_SEC_UNDEF;
         int idx;
         trim_copy(sn, p, sizeof(sn));
         idx = sym_add(sn);
-        if (s_syms[idx].sec == CZ_SEC_UNDEF) {
-            s_syms[idx].flags = CZ_SYM_EXTERN;
+        sym_get(idx, &ssec, 0, 0);
+        if (ssec == CZ_SEC_UNDEF) {
+            sym_set_flags(idx, CZ_SYM_EXTERN);
         }
         return;
     }
-    if (cz_b_stricmp(tok, "ORG") == 0) {
+    if ((c0 == 'I' || c0 == '.') &&
+        (cz_b_stricmp(tok, "INCLUDE") == 0 ||
+         cz_b_stricmp(tok, ".INCLUDE") == 0)) {
+        push_include(p);
+        return;
+    }
+    if ((c0 == 'A' || c0 == '.') &&
+        (cz_b_stricmp(tok, "ALIGN") == 0 ||
+         cz_b_stricmp(tok, ".ALIGN") == 0)) {
         const char *ep = p;
         ExprVal ev;
+        unsigned int al, cur, rem, pad;
+        flush_pending_str();
+        s_skip_dup = 0;
+        s_need_val = 1;
         eval_expr(&ep, &ev);
+        s_need_val = 0;
+        al = (unsigned int)ev.val;
+        if (al > 1) {
+            cur = (s_pc[s_cur_sec] + s_org) & 0xFFFFU;
+            rem = cur % al;
+            if (rem != 0) {
+                pad = al - rem;
+                if (s_cur_sec == CZ_SEC_BSS) {
+                    s_pc[CZ_SEC_BSS] += pad;
+                } else {
+                    while (pad--) emit_b(0);
+                }
+            }
+        }
+        return;
+    }
+    if (c0 == 'O' && cz_b_stricmp(tok, "ORG") == 0) {
+        const char *ep = p;
+        ExprVal ev;
+        s_need_val = 1;
+        eval_expr(&ep, &ev);
+        s_need_val = 0;
         s_org = (unsigned int)(ev.val & 0xFFFF);
         return;
     }
-    if (cz_b_stricmp(tok, "DB") == 0 || cz_b_stricmp(tok, "DEFB") == 0) {
-        parse_db_list(p);
-        return;
-    }
-    if (cz_b_stricmp(tok, "DW") == 0 || cz_b_stricmp(tok, "DEFW") == 0) {
-        flush_pending_str();
-        s_skip_dup = 0;
-        parse_dw_list(p);
-        return;
-    }
-    if (cz_b_stricmp(tok, "DS") == 0 || cz_b_stricmp(tok, "DEFS") == 0) {
-        const char *ep = p;
-        ExprVal cnt, fev;
-        unsigned char fill = 0;
-        unsigned int k;
-        flush_pending_str();
-        s_skip_dup = 0;
-        eval_expr(&ep, &cnt);
-        ep = skip_ws(ep);
-        if (*ep == ',') {
-            ep++;
-            eval_expr(&ep, &fev);
-            fill = (unsigned char)(fev.val & 0xFF);
-        }
-        if (s_cur_sec == CZ_SEC_BSS) {
-            s_pc[CZ_SEC_BSS] += (unsigned int)cnt.val;
-        } else {
-            for (k = 0; k < (unsigned int)cnt.val; k++) emit_b(fill);
-        }
-        return;
-    }
-    if (cz_b_stricmp(tok, "END") == 0) {
+    if (c0 == 'E' && cz_b_stricmp(tok, "END") == 0) {
         flush_pending_str();
         s_skip_dup = 0;
         return;
@@ -1459,10 +2259,27 @@ static void process_line(char *line)
     assemble_insn(tok, p);
 }
 
+static void extract_base_dir(const char *path)
+{
+    const char *last = 0, *p = path;
+    unsigned int n = 0;
+    while (*p) {
+#ifdef __CPM__
+        if (*p == ':') last = p;
+#else
+        if (*p == '/' || *p == '\\') last = p;
+#endif
+        p++;
+    }
+    if (!last) { s_base_dir[0] = 0; return; }
+    n = (unsigned int)(last - path + 1);
+    if (n >= sizeof(s_base_dir)) n = sizeof(s_base_dir) - 1;
+    for (p = path; n > 0; n--) s_base_dir[p - path] = *p, p++;
+    s_base_dir[p - path] = 0;
+}
+
 static int run_pass(const char *in_path, unsigned char pass)
 {
-    CzFile f;
-    char line[AS_LINE_LEN];
     unsigned int n = 0;
     int c;
 
@@ -1475,6 +2292,11 @@ static int run_pass(const char *in_path, unsigned char pass)
     s_cur_chk_start = 0;
     s_cur_chk_bnk = 0;
     s_cur_fn_sym = -1;
+    s_if_sp = 0;
+    s_if_seq = 0;
+    s_inc_sp = -1;
+    s_need_val = 0;
+    extract_base_dir(in_path);
     if (pass == 1) { s_chk_cnt = 0; s_chk_off[0] = 0; s_has_bank = 0; }
     if (pass == 2) {
         s_rel_cnt = 0; s_dbg_len = 0; s_dbg_fn_pc = 0;
@@ -1488,30 +2310,51 @@ static int run_pass(const char *in_path, unsigned char pass)
 #endif
     }
 
-    if (!czf_open_r(&f, in_path)) {
+    if (!czf_open_r(inc_slot(0), in_path)) {
         cz_con_puts("SEZAS: cannot open input\n");
         return 0;
     }
-    for (;;) {
-        c = czf_getc(&f);
-        if (c == '\r') continue;
-        if (c == 0x1A || c < 0) {
-            if (n > 0) {
-                line[n] = 0; s_line_no++;
-                process_line(line);
+    s_inc_sp = 0;
+    s_inc_ln[0] = 0;
+    {
+        unsigned char skip_cmt = 0;
+        while (s_inc_sp >= 0 && s_err_cnt < 20) {
+            c = czf_getc(inc_slot(s_inc_sp));
+            if (c == '\r') continue;
+            if (c == 0x1A || c < 0) {
+                if (n > 0) {
+                    s_line[n] = 0; s_line_no++;
+                    process_line(s_line);
+                    n = 0;
+                }
+                skip_cmt = 0;
+                czf_close(inc_slot(s_inc_sp), 0);
+                s_inc_sp--;
+                if (s_inc_sp >= 0) s_line_no = s_inc_ln[s_inc_sp];
+                continue;
             }
-            break;
-        }
-        if (c == '\n') {
-            line[n] = 0; s_line_no++;
-            process_line(line);
-            n = 0;
-        } else if (n + 1 < sizeof(line)) {
-            line[n++] = (char)c;
+            if (c == '\n') {
+                s_line_no++;
+                if (n > 0) {
+                    s_line[n] = 0;
+                    process_line(s_line);
+                    n = 0;
+                }
+                skip_cmt = 0;
+            } else if (!skip_cmt) {
+                if (n == 0) {
+                    if (c == ' ' || c == '\t') continue;
+                    if (c == ';') { skip_cmt = 1; continue; }
+                }
+                if (n + 1 < sizeof(s_line)) s_line[n++] = (char)c;
+            }
         }
     }
+    while (s_inc_sp >= 0) {
+        czf_close(inc_slot(s_inc_sp), 0);
+        s_inc_sp--;
+    }
     flush_pending_str();
-    czf_close(&f, 0);
 #ifdef __CPM__
     if (pass == 2) {
         if (!czf_close(&s_fcode, 0) || !czf_close(&s_fdata, 0) ||
@@ -1548,7 +2391,6 @@ static int write_output(const char *out_path)
 {
     CzFile f;
     unsigned int i, keep_cnt = 0;
-    static unsigned int s_remap[AS_MAX_SYMS];
 
     if (!czf_open_w(&f, out_path)) {
         cz_con_puts("SEZAS: cannot create output\n");
@@ -1573,10 +2415,12 @@ static int write_output(const char *out_path)
 
     /* Compact symbol table: keep PUBLIC globals & any symbol with relocs */
     for (i = 0; i < s_sym_cnt; i++) {
-        if (s_syms[i].flags == CZ_SYM_GLOBAL || s_sym_used[i]) {
-            s_remap[i] = keep_cnt++;
+        unsigned char flg = 0;
+        sym_get((int)i, 0, &flg, 0);
+        if (flg == CZ_SYM_GLOBAL || sym_is_used(i)) {
+            sym_set_remap(i, keep_cnt++);
         } else {
-            s_remap[i] = 0xFFFF;
+            sym_set_remap(i, 0xFFFFU);
         }
     }
 
@@ -1610,16 +2454,20 @@ static int write_output(const char *out_path)
 
     for (i = 0; i < s_sym_cnt; i++) {
         unsigned char nb[CZ_SYM_NAME_MAX];
-        unsigned int j;
-        if (s_remap[i] == 0xFFFF) continue;
+        char sname[CZ_SYM_NAME_MAX];
+        unsigned char ssec = 0, sflg = 0;
+        unsigned int sval = 0, j;
+        if (sym_get_remap(i) == 0xFFFFU) continue;
+        sym_get_name(i, sname, sizeof(sname));
+        sym_get((int)i, &ssec, &sflg, &sval);
         for (j = 0; j < CZ_SYM_NAME_MAX; j++) nb[j] = 0;
-        for (j = 0; j < CZ_SYM_NAME_MAX && s_syms[i].name[j]; j++) {
-            nb[j] = (unsigned char)s_syms[i].name[j];
+        for (j = 0; j < CZ_SYM_NAME_MAX && sname[j]; j++) {
+            nb[j] = (unsigned char)sname[j];
         }
         czf_write(&f, nb, CZ_SYM_NAME_MAX);
-        czf_putc(&f, s_syms[i].sec);
-        czf_putc(&f, s_syms[i].flags);
-        czf_write_u16(&f, s_syms[i].val);
+        czf_putc(&f, ssec);
+        czf_putc(&f, sflg);
+        czf_write_u16(&f, sval);
     }
 
 #ifdef __CPM__
@@ -1631,7 +2479,7 @@ static int write_output(const char *out_path)
                 unsigned int rsym;
                 if (!czf_read(&rf, rb, 6)) break;
                 rsym = (unsigned int)rb[4] | ((unsigned int)rb[5] << 8);
-                rsym = s_remap[rsym];
+                rsym = sym_get_remap(rsym);
                 czf_write(&f, rb, 4);
                 czf_write_u16(&f, rsym);
             }
@@ -1646,7 +2494,7 @@ static int write_output(const char *out_path)
         czf_putc(&f, s_rels[i].sec);
         czf_putc(&f, s_rels[i].type);
         czf_write_u16(&f, s_rels[i].off);
-        czf_write_u16(&f, s_remap[s_rels[i].sym]);
+        czf_write_u16(&f, sym_get_remap(s_rels[i].sym));
     }
 #endif
 
@@ -1660,7 +2508,7 @@ static int write_output(const char *out_path)
     }
     if (s_obj_flags & CZ_FLG_DBG) {
         czf_write_u16(&f, s_dbg_len);
-        czf_write(&f, s_dbg_buf, s_dbg_len);
+        czf_write(&f, s_aux_u.dbg_buf, s_dbg_len);
     }
 
     if (!czf_close(&f, 0)) {
@@ -1687,20 +2535,40 @@ static void make_obj_out(const char *in_p, char *out_p, unsigned int maxn,
     cz_b_strcpy(out_p + i, ext, maxn - i);
 }
 
+static unsigned char parse_u8_dec(const char *s)
+{
+    unsigned int v = 0;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10U + (unsigned int)(*s++ - '0');
+        if (v > 255U) return 255;
+    }
+    return (unsigned char)v;
+}
+
 static int run_sezas(int argc, char **argv)
 {
     const char *in_p = 0, *out_p = 0;
     char auto_out[96];
-    int i;
+    int i, rc = 1;
 
     s_sym_cnt = 0; s_rel_cnt = 0; s_err_cnt = 0;
     s_flat_bin = 0; s_org = 0; s_obj_flags = CZ_FLG_REL;
     s_sd_cnt = 0; s_sd_used = 0; s_cap_sid = -1; s_skip_dup = 0;
     s_anc_code = -1; s_anc_data = -1; s_anc_seq = 0;
+    s_mem_policy = CZ_MEM_AUTO;
+    s_req_banks = 0;
+    s_mem_map = 0;
+    s_far_active = 0;
+    s_far_nbnk = 1;
+    s_far_noff = 0;
+    s_far_nbnk_max = 1;
+    s_mru_idx = -1;
+    s_inc_dir = 0;
+    s_cli_def_cnt = 0;
     {
         unsigned int k;
-        for (k = 0; k < 64; k++) s_sym_head[k] = 0xFFFFU;
-        for (k = 0; k < AS_MAX_LLBL; k++) s_llbl_val[k] = 0xFFFFU;
+        for (k = 0; k < AS_HASH_SZ; k++) s_sym_head[k] = 0xFFFFU;
+        for (k = 0; k < AS_MAX_LLBL; k++) s_llbl_u.llbl_val[k] = 0xFFFFU;
         for (k = 0; k < AS_MAX_LHI; k++) s_lhi_val[k] = 0xFFFFU;
         for (k = 0; k < AS_MAX_LCJ; k++) s_lcj_val[k] = 0xFFFFU;
         for (k = 0; k < AS_MAX_SLBL; k++) s_slbl_val[k] = 0xFFFFU;
@@ -1722,43 +2590,144 @@ static int run_sezas(int argc, char **argv)
                 return 0;
             }
             if (cz_b_stricmp(a, "-b") == 0) s_flat_bin = 1;
-            else if (cz_b_stricmp(a, "-o") == 0 && i + 1 < argc) {
+            else if (cz_b_stricmp(a, "-mauto") == 0) {
+                s_mem_policy = CZ_MEM_AUTO;
+            } else if (cz_b_stricmp(a, "-mfar") == 0) {
+                s_mem_policy = CZ_MEM_FAR;
+            } else if (cz_b_stricmp(a, "-mtpa") == 0) {
+                s_mem_policy = CZ_MEM_TPA;
+            } else if (cz_b_stricmp(a, "-mmap") == 0) {
+                s_mem_map = 1;
+            } else if (cz_b_stricmp(a, "-mbanks") == 0 && i + 1 < argc) {
+                s_req_banks = parse_u8_dec(argv[++i]);
+                if (s_req_banks < 2) {
+                    cz_con_puts("SEZAS: -MBANKS requires >= 2\n");
+                    return 1;
+                }
+            } else if (cz_b_stricmp(a, "-o") == 0 && i + 1 < argc) {
                 out_p = argv[++i];
+            } else if (cz_b_stricmp(a, "-i") == 0 && i + 1 < argc) {
+                s_inc_dir = argv[++i];
+            } else if (cz_b_stricmp(a, "-d") == 0 && i + 1 < argc) {
+                if (s_cli_def_cnt < AS_MAX_DEFS) {
+                    s_cli_defs[s_cli_def_cnt++] = argv[++i];
+                }
+            } else if ((a[1] == 'D' || a[1] == 'd') && a[2]) {
+                if (s_cli_def_cnt < AS_MAX_DEFS) {
+                    s_cli_defs[s_cli_def_cnt++] = a + 2;
+                }
             }
         } else if (!in_p) in_p = a;
         else if (!out_p) out_p = a;
     }
+
+    cz_far_probe(&s_far_info, s_req_banks);
+    if (s_mem_map || in_p) {
+        cz_far_print_probe("SEZAS", &s_far_info, s_mem_policy,
+                           AS_TPA_SYMS, AS_FAR_MAX_SYMS,
+                           s_far_info.max_banks);
+    }
+    if (s_mem_map) {
+        cz_far_host_free();
+        return 0;
+    }
     if (!in_p) {
-        cz_con_puts("Usage: SEZAS [-b] [-o OUT.OBJ] IN.ASM [OUT.OBJ]\n");
+        cz_con_puts("Usage: SEZAS [-b] [-MAUTO|-MFAR|-MTPA] [-MBANKS N] "
+                    "[-MMAP] [-D SYM] [-o OUT] IN.ASM\n");
         return 1;
+    }
+    if (s_mem_policy == CZ_MEM_FAR) {
+        if (!s_far_info.safe_ok || s_far_info.max_banks < 2) {
+            cz_con_puts("SEZAS: -MFAR requires >=2 safe AppFar banks\n");
+            return 1;
+        }
+        if (!far_activate()) {
+            cz_far_host_free();
+            return 1;
+        }
+    }
+    for (i = 0; i < (int)s_cli_def_cnt; i++) {
+        int idx = sym_add(s_cli_defs[i]);
+        sym_set_def(idx, CZ_SEC_ABS, 1);
     }
     if (!out_p) {
         make_obj_out(in_p, auto_out, sizeof(auto_out),
                      s_flat_bin ? ".COM" : ".OBJ");
         out_p = auto_out;
     }
-    if (!run_pass(in_p, 1)) return 1;
-    if (!run_pass(in_p, 2)) return 1;
-    if (!write_output(out_p)) return 1;
-
-    cz_con_puts("SEZAS: OK -> ");
-    cz_con_puts(out_p);
-    cz_con_puts(" (C:");
-    cz_con_udec(s_pc[CZ_SEC_CODE]);
-    cz_con_puts(" D:");
-    cz_con_udec(s_pc[CZ_SEC_DATA]);
-    cz_con_puts(" B:");
-    cz_con_udec(s_pc[CZ_SEC_BSS]);
-    cz_con_puts(")\n");
-    return 0;
+    s_in_equ = 0;
+    s_equ_unres = 0;
+    s_equ_ovf = 0;
+    s_dequ_cnt = 0;
+    if (s_flat_bin) cz_con_puts("SEZAS: Pass 1");
+    if (run_pass(in_p, 1)) {
+        int p1_ok = 1;
+        if (s_flat_bin) cz_con_putc('\n');
+        if (s_equ_ovf) {
+            p1_ok = run_pass(in_p, 3);
+        } else if (s_dequ_cnt > 0) {
+            unsigned int rp, dk;
+            s_pass = 3;
+            s_need_val = 1;
+            for (rp = 0; rp < 2; rp++) {
+                for (dk = 0; dk < s_dequ_cnt; dk++) {
+                    const char *ep = s_llbl_u.dequ.expr[dk];
+                    ExprVal ev;
+                    eval_expr(&ep, &ev);
+                    sym_set_def(s_llbl_u.dequ.idx[dk], CZ_SEC_ABS,
+                                (unsigned int)(ev.val & 0xFFFF));
+                }
+            }
+            s_need_val = 0;
+        }
+        if (p1_ok) {
+            if (s_flat_bin) cz_con_puts("SEZAS: Pass 2");
+            if (run_pass(in_p, 2) && write_output(out_p)) {
+                if (s_flat_bin) cz_con_putc('\n');
+                cz_con_puts("SEZAS: Mem used: ");
+                if (s_far_active) {
+                    unsigned int used_bnks = (unsigned int)s_far_nbnk_max + 1U;
+                    cz_con_puts("Far (syms=");
+                    cz_con_udec(s_sym_cnt);
+                    cz_con_putc('/');
+                    cz_con_udec(AS_FAR_MAX_SYMS);
+                    cz_con_puts(", banks=");
+                    cz_con_udec(used_bnks);
+                    cz_con_putc('/');
+                    cz_con_udec(s_far_info.max_banks);
+                    cz_con_puts(" [");
+                    cz_con_udec(used_bnks * 32U);
+                    cz_con_puts("K])\n");
+                } else {
+                    cz_con_puts("TPA (syms=");
+                    cz_con_udec(s_sym_cnt);
+                    cz_con_putc('/');
+                    cz_con_udec(AS_TPA_SYMS);
+                    cz_con_puts(")\n");
+                }
+                cz_con_puts("SEZAS: OK -> ");
+                cz_con_puts(out_p);
+                cz_con_puts(" (C:");
+                cz_con_udec(s_pc[CZ_SEC_CODE]);
+                cz_con_puts(" D:");
+                cz_con_udec(s_pc[CZ_SEC_DATA]);
+                cz_con_puts(" B:");
+                cz_con_udec(s_pc[CZ_SEC_BSS]);
+                cz_con_puts(")\n");
+                rc = 0;
+            }
+        }
+    }
+    cz_far_host_free();
+    return rc;
 }
 
 #ifdef __CPM__
 static char s_cmd[130];
-static char *s_av[12];
+static char *s_av[16];
 int main(void)
 {
-    int ac = cz_cpm_cmdline(s_cmd, s_av, 12);
+    int ac = cz_cpm_cmdline(s_cmd, s_av, 16);
     int rc = run_sezas(ac, s_av);
     if (rc != 0) czf_erase("A:$$$.SUB");
     return rc;

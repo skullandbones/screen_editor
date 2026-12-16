@@ -689,9 +689,11 @@ SEZCG_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czcg_main.c
 
 SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/czopt_main.c
 CZOBJ_HDR  = tools/secz80/src/cz80_obj.h $(CZVER_HDR)
+CZFAR_HDR  = tools/secz80/src/cz80_far.h
 CZBIO_SRC  = tools/secz80/src/cz80_bio.c
 SEZCPP_SRCS = $(CZBIO_SRC) tools/secz80/src/czcpp_main.c
-SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/czas_main.c
+SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czas_main.c
 SEZLD_SRCS  = $(CZBIO_SRC) tools/secz80/src/czld_main.c
 SEZAR_SRCS  = $(CZBIO_SRC) tools/secz80/src/czar_main.c
 CZDRV_SRCS = $(CZBIO_SRC) tools/secz80/src/cz80_drv.c
@@ -754,12 +756,12 @@ SEZOPT.COM: $(SEZOPT_SRCS) $(SEZOPT_HDRS)
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZOPT.COM $(SEZOPT_SRCS)
 	python3 check_ccp.py SEZOPT.COM
 
-sezas: $(SEZAS_SRCS) $(CZOBJ_HDR)
+sezas: $(SEZAS_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling sezas (host Linux C89)..."
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
 		-o sezas $(SEZAS_SRCS)
 
-SEZAS.COM: $(SEZAS_SRCS) $(CZOBJ_HDR)
+SEZAS.COM: $(SEZAS_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling SEZAS.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZAS.COM $(SEZAS_SRCS)
 	python3 check_ccp.py SEZAS.COM

@@ -93,9 +93,18 @@ int cz_b_strcmp(const char *a, const char *b) CZ_CALLEE
 
 int cz_b_stricmp(const char *a, const char *b) CZ_CALLEE
 {
-    while (*a && (cz_b_toupper(*a) == cz_b_toupper(*b))) { a++; b++; }
-    return (int)(unsigned char)cz_b_toupper(*a) -
-           (int)(unsigned char)cz_b_toupper(*b);
+    while (*a) {
+        unsigned char ca = (unsigned char)*a;
+        unsigned char cb = (unsigned char)*b;
+        if (ca != cb) {
+            if (ca >= 'a' && ca <= 'z') ca -= 32;
+            if (cb >= 'a' && cb <= 'z') cb -= 32;
+            if (ca != cb) return (int)ca - (int)cb;
+        }
+        a++;
+        b++;
+    }
+    return -(int)(unsigned char)*b;
 }
 #endif
 
