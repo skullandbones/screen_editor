@@ -66,6 +66,16 @@ If minicom or another terminal is connected directly to /dev/ttyUSB0, add
 
   ./bridgeSC131.sh --no-port-a --enable-git --git-root /path/to/git_repos
 
+To enable all CP/NET services (virtual disk + remote shell + Git):
+
+  ./bridgeSC131.sh --cpnet-dir /path/to/cpnet_files \
+      --enable-shell --enable-git --git-root /path/to/git_repos
+
+With minicom on Port A (/dev/ttyUSB0), add --no-port-a:
+
+  ./bridgeSC131.sh --no-port-a --cpnet-dir /path/to/cpnet_files \
+      --enable-shell --enable-git --git-root /path/to/git_repos
+
 3.2 RC2014 Quick Start (bridgeRC2014.sh)
 Defaults: Port A=/dev/ttyACM0 (:7001, RTS/CTS),
           Port B=/dev/ttyACM1 (:7002, RTS/CTS for Z80 SIO1).
