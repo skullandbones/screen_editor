@@ -415,6 +415,7 @@ RUN_GIT_CMD:
 	XOR	A
 	LD	(CME_USED_ED),A
 	LD	(CME_LOADED_TMP),A
+	LD	(PRE_SYNC_VALID),A
 	; Skip pre-sync for pure ref/history/remote/config commands
 	CALL	CHECK_NO_PRESYNC
 	JR	Z,RGC_PRE_OK
@@ -2341,6 +2342,7 @@ HE_WRITE_CFG:
 	JR	NC,HE_OPEN_TMP
 	XOR	A
 	LD	(TEXT_BUF),A
+	LD	(CRC_TBL_VALID),A
 HE_OPEN_TMP:
 	XOR	A
 	LD	(FILE_IS_BIN),A
@@ -7511,12 +7513,16 @@ FMTF_ABORT:
 ; Pre-Sync (CP/M -> Linux) & Post-Sync (Linux -> CP/M)
 ;==============================================================================
 DO_PRE_SYNC:
+	XOR	A
+	LD	(PRE_SYNC_VALID),A
 	CALL	LOAD_FILES_MANIFEST
 	; If command is ADD <FILE>, append its 8.3 argument(s) to FILE_LIST
 	CALL	CHECK_CMD_ADD
 	CALL	Z,APPEND_ADD_ARGS
 	CALL	SEND_LOCAL_HASHES
 	RET	C
+	LD	A,1
+	LD	(PRE_SYNC_VALID),A
 	; Upload all items in plan_upload (kind=0)
 	LD	A,(PLAN_N_UP)
 	OR	A
@@ -7539,9 +7545,20 @@ DPS_NEXT:
 	RET
 
 DO_POST_SYNC:
+	LD	A,(PRE_SYNC_VALID)
+	OR	A
+	JR	Z,DPOS_FULL_HASH
+	XOR	A
+	LD	(PRE_SYNC_VALID),A
+	; Reuse host's cached local_hashes from DO_PRE_SYNC (0 disk reads!)
+	CALL	SEND_FINALIZE_ONLY_HASH
+	RET	C
+	JR	DPOS_PLAN_GO
+DPOS_FULL_HASH:
 	CALL	LOAD_FILES_MANIFEST
 	CALL	SEND_LOCAL_HASHES
 	RET	C
+DPOS_PLAN_GO:
 	; 1. Download all items in plan_download (kind=1)
 	LD	A,(PLAN_N_DN)
 	OR	A
@@ -7847,13 +7864,16 @@ EWL_RET:
 	POP	HL
 	RET
 
-; Send local (name11, size, crc32) entries via FNC_GIT_HASH (sub=0)
+HASH_BATCH_MAX	EQU	10		; 10 x 19B = 190B (<= 211B pkt)
+
+; Send local (name11, size, crc32) entries batched via FNC_GIT_HASH (sub=0)
 SEND_LOCAL_HASHES:
 	XOR	A
 	LD	(PLAN_N_UP),A
 	LD	(PLAN_N_DN),A
 	LD	(PLAN_N_DEL),A
 	LD	(HASH_IDX),A
+	LD	(HASH_CNT),A
 	LD	A,(ALLOW_TOOLS)
 	OR	A
 	LD	A,01H			; RESET_LIST on first packet
@@ -7865,71 +7885,29 @@ SLH_SEQ0:
 	; Handle 0 local files cleanly (send empty finalize packet)
 	LD	A,(FILE_COUNT)
 	OR	A
-	JR	NZ,SLH_LOOP
+	JR	NZ,SLH_INIT_PKT
 	LD	A,(HASH_SEQ)
 	OR	02H			; RESET | FINALIZE (| TOOLS)
 	LD	(HASH_SEQ),A
 	CALL	SEND_ONE_HASH_PKT_EMPTY
 	RET
 
+SLH_INIT_PKT:
+	CALL	SLH_START_PKT
 SLH_LOOP:
-	; Send 1 file per packet (tiny, zero overflow risk, <= 40B packet)
+	; Compute local file size & CRC32 for FILE_LIST[HASH_IDX]
 	LD	A,(HASH_IDX)
 	CALL	GET_LIST_PTR		; DE = &FILE_LIST[idx*11]
 	LD	HL,WORK_FCB+1
 	EX	DE,HL
 	LD	BC,11
 	LDIR
-	; Compute local file size & CRC32 (if present on disk)
 	CALL	CALC_WORK_FILE_CRC
-	LD	A,(HASH_IDX)
-	INC	A
-	LD	(HASH_IDX),A
-	LD	HL,FILE_COUNT
-	CP	(HL)
-	LD	A,(HASH_SEQ)
-	JR	C,SLH_NOT_LAST
-	OR	02H			; FINALIZE on last entry
-SLH_NOT_LAST:
-	PUSH	AF
 	LD	A,(FILE_EXISTS)
 	OR	A
-	JR	NZ,SLH_HAS_FILE
-	POP	AF
-	; File not on local drive: only send packet if RESET or FINALIZE
-	OR	A
-	JR	Z,SLH_CHK_END
-	LD	(HASH_SEQ),A
-	CALL	SEND_ONE_HASH_PKT_EMPTY
-	RET	C
-	JR	SLH_AFTER_SEND
-SLH_HAS_FILE:
-	POP	AF
-	LD	(HASH_SEQ),A
-	CALL	SEND_ONE_HASH_PKT_1
-	RET	C
-SLH_AFTER_SEND:
-	XOR	A
-	LD	(HASH_SEQ),A
-SLH_CHK_END:
-	LD	A,(HASH_IDX)
-	LD	HL,FILE_COUNT
-	CP	(HL)
-	JR	C,SLH_LOOP
-	OR	A
-	RET
-
-SEND_ONE_HASH_PKT_EMPTY:
-	CALL	BUILD_HASH_HDR
-	LD	(HL),0			; count = 0
-	INC	HL
-	JR	SLH_FINISH_TX
-
-SEND_ONE_HASH_PKT_1:
-	CALL	BUILD_HASH_HDR
-	LD	(HL),1			; count = 1
-	INC	HL
-	EX	DE,HL
+	JR	Z,SLH_STEP
+	; Append 19-byte entry (name11 + size4 + crc4) to current batch
+	LD	DE,(HASH_WR_PTR)
 	LD	HL,WORK_FCB+1
 	LD	BC,11
 	LDIR
@@ -7939,7 +7917,68 @@ SEND_ONE_HASH_PKT_1:
 	LD	HL,CRC_REG
 	LD	BC,4
 	LDIR
-	EX	DE,HL
+	LD	(HASH_WR_PTR),DE
+	LD	HL,HASH_CNT
+	INC	(HL)
+SLH_STEP:
+	LD	A,(HASH_IDX)
+	INC	A
+	LD	(HASH_IDX),A
+	LD	HL,FILE_COUNT
+	CP	(HL)
+	JR	NC,SLH_FINAL_TX
+	; Flush full batch (HASH_BATCH_MAX entries) before continuing
+	LD	A,(HASH_CNT)
+	CP	HASH_BATCH_MAX
+	JR	C,SLH_LOOP
+	CALL	SLH_FLUSH_BATCH
+	RET	C
+	XOR	A
+	LD	(HASH_SEQ),A
+	LD	(HASH_CNT),A
+	CALL	SLH_START_PKT
+	JR	SLH_LOOP
+SLH_FINAL_TX:
+	LD	A,(HASH_SEQ)
+	OR	02H			; FINALIZE on final batch
+	LD	(HASH_SEQ),A
+	LD	(PKT_BUF+2),A		; Patch seq_flag in packet header
+	JP	SLH_FLUSH_BATCH
+
+SLH_START_PKT:
+	CALL	BUILD_HASH_HDR
+	LD	(HASH_CNT_PTR),HL
+	LD	(HL),0			; Placeholder count
+	INC	HL
+	LD	(HASH_WR_PTR),HL
+	RET
+
+SLH_FLUSH_BATCH:
+	LD	HL,(HASH_CNT_PTR)
+	LD	A,(HASH_CNT)
+	LD	(HL),A
+	LD	HL,(HASH_WR_PTR)
+	JR	SLH_FINISH_TX
+
+SEND_FINALIZE_ONLY_HASH:
+	XOR	A
+	LD	(PLAN_N_UP),A
+	LD	(PLAN_N_DN),A
+	LD	(PLAN_N_DEL),A
+	LD	A,(ALLOW_TOOLS)
+	OR	A
+	LD	A,02H			; FINALIZE only (reuse host cache)
+	JR	Z,SFOH_GO
+	OR	FLAG_HASH_TOOLS
+SFOH_GO:
+	LD	(HASH_SEQ),A
+	JP	SEND_ONE_HASH_PKT_EMPTY
+
+SEND_ONE_HASH_PKT_EMPTY:
+	CALL	BUILD_HASH_HDR
+	LD	(HL),0			; count = 0
+	INC	HL
+	JR	SLH_FINISH_TX
 SLH_FINISH_TX:
 	LD	DE,PKT_BUF
 	OR	A
@@ -8147,21 +8186,14 @@ SPC_USE:
 	EX	DE,HL
 	LD	HL,(PUT_PTR)
 	LD	A,(PUT_THIS)
-	LD	B,A
-SPC_CP:
-	LD	A,(HL)
-	LD	(DE),A
-	PUSH	HL
-	PUSH	DE
-	PUSH	BC
-	CALL	CRC32_UPDATE
-	POP	BC
-	POP	DE
-	POP	HL
-	INC	HL
-	INC	DE
-	DJNZ	SPC_CP
+	LD	C,A
+	LD	B,0
+	LDIR
 	LD	(PUT_PTR),HL
+	LD	HL,PKT_BUF+2
+	LD	A,(PUT_THIS)
+	LD	B,A
+	CALL	CRC32_UPDATE_BUF
 	LD	A,(PUT_THIS)
 	ADD	A,2
 	LD	(RPC_LEN),A
@@ -8269,15 +8301,7 @@ GPF_NO_CARRY:
 	LD	HL,PKT_BUF+2
 	PUSH	BC
 	PUSH	HL
-GPF_CRC_LP:
-	LD	A,(HL)
-	PUSH	HL
-	PUSH	BC
-	CALL	CRC32_UPDATE
-	POP	BC
-	POP	HL
-	INC	HL
-	DJNZ	GPF_CRC_LP
+	CALL	CRC32_UPDATE_BUF
 	POP	HL
 	POP	BC
 	CALL	WRITE_TMP_BYTES
@@ -10909,15 +10933,7 @@ CWFC_LP:
 	LD	(CUR_FSIZE+2),HL
 CWFC_NC:
 	LD	HL,IO_DMA
-CWFC_BY:
-	LD	A,(HL)
-	PUSH	HL
-	PUSH	BC
-	CALL	CRC32_UPDATE
-	POP	BC
-	POP	HL
-	INC	HL
-	DJNZ	CWFC_BY
+	CALL	CRC32_UPDATE_BUF
 	LD	A,(SEC_HIT_EOF)
 	OR	A
 	JR	Z,CWFC_LP
@@ -10969,8 +10985,58 @@ SEL_BIN:
 	LD	B,128
 	RET
 
-; Bitwise IEEE 802.3 CRC32 (0xEDB88320 reflected polynomial)
+; Fast 1 KB split-table IEEE 802.3 CRC32 (0xEDB88320 reflected polynomial).
+; Tables CRC_T0..CRC_T3 (4 x 256 B, page-aligned) overlay TEXT_BUF (2,052 B).
+CRC32_ENSURE_TBL:
+	LD	A,(CRC_TBL_VALID)
+	OR	A
+	RET	NZ
+	LD	C,0			; C = table index 0..255
+C32G_LP:
+	LD	L,C			; D:E:H:L = C (little-endian 32-bit)
+	LD	H,0
+	LD	DE,0
+	LD	B,8
+C32G_BIT:
+	SRL	D
+	RR	E
+	RR	H
+	RR	L
+	JR	NC,C32G_NC
+	LD	A,L
+	XOR	20H
+	LD	L,A
+	LD	A,H
+	XOR	83H
+	LD	H,A
+	LD	A,E
+	XOR	0B8H
+	LD	E,A
+	LD	A,D
+	XOR	0EDH
+	LD	D,A
+C32G_NC:
+	DJNZ	C32G_BIT
+	LD	(CRC_REG),HL		; Save b0 (L) and b1 (H)
+	LD	H,CRC_T0 >> 8
+	LD	L,C
+	LD	A,(CRC_REG)
+	LD	(HL),A			; CRC_T0[C] = b0
+	INC	H
+	LD	A,(CRC_REG+1)
+	LD	(HL),A			; CRC_T1[C] = b1
+	INC	H
+	LD	(HL),E			; CRC_T2[C] = b2
+	INC	H
+	LD	(HL),D			; CRC_T3[C] = b3
+	INC	C
+	JR	NZ,C32G_LP
+	LD	A,1
+	LD	(CRC_TBL_VALID),A
+	RET
+
 CRC32_INIT:
+	CALL	CRC32_ENSURE_TBL
 	LD	A,0FFH
 	LD	(CRC_REG+0),A
 	LD	(CRC_REG+1),A
@@ -10978,35 +11044,41 @@ CRC32_INIT:
 	LD	(CRC_REG+3),A
 	RET
 
-CRC32_UPDATE:
-	LD	HL,CRC_REG+0
+; CRC32_UPDATE_BUF: Update IEEE CRC32 over B bytes (1..255) at HL.
+; Interrupt-safe (no DI/EXX); preserves IX.
+CRC32_UPDATE_BUF:
+	PUSH	IX
+	PUSH	HL
+	POP	IX			; IX = buffer pointer
+	LD	A,B
+	LD	(CRC_CNT),A
+	LD	BC,(CRC_REG)		; C = c0, B = c1
+	LD	DE,(CRC_REG+2)		; E = c2, D = c3
+C32B_LP:
+	LD	A,(IX+0)
+	INC	IX
+	XOR	C			; idx = c0 ^ byte
+	LD	L,A
+	LD	H,CRC_T0 >> 8
+	LD	A,B
 	XOR	(HL)
-	LD	(HL),A
-	LD	B,8
-C32_BIT:
-	LD	HL,CRC_REG+3
-	SRL	(HL)
-	DEC	HL
-	RR	(HL)
-	DEC	HL
-	RR	(HL)
-	DEC	HL
-	RR	(HL)
-	JR	NC,C32_NX
-	LD	A,(CRC_REG+0)
-	XOR	20H
-	LD	(CRC_REG+0),A
-	LD	A,(CRC_REG+1)
-	XOR	83H
-	LD	(CRC_REG+1),A
-	LD	A,(CRC_REG+2)
-	XOR	0B8H
-	LD	(CRC_REG+2),A
-	LD	A,(CRC_REG+3)
-	XOR	0EDH
-	LD	(CRC_REG+3),A
-C32_NX:
-	DJNZ	C32_BIT
+	LD	C,A			; new c0 = c1 ^ T0[idx]
+	INC	H
+	LD	A,E
+	XOR	(HL)
+	LD	B,A			; new c1 = c2 ^ T1[idx]
+	INC	H
+	LD	A,D
+	XOR	(HL)
+	LD	E,A			; new c2 = c3 ^ T2[idx]
+	INC	H
+	LD	D,(HL)			; new c3 = T3[idx]
+	LD	HL,CRC_CNT
+	DEC	(HL)
+	JR	NZ,C32B_LP
+	LD	(CRC_REG),BC
+	LD	(CRC_REG+2),DE
+	POP	IX
 	RET
 
 CRC32_FINAL:
@@ -11153,6 +11225,8 @@ OFR_ERR:
 
 READ_FILE_TO_BUF:
 	; Input: HL=dst, BC=max bytes -> Output: HL=end ptr
+	XOR	A
+	LD	(CRC_TBL_VALID),A	; Invalidate TEXT_BUF CRC32 table
 	LD	(RB_DST),HL
 	LD	(RB_REM),BC
 RFTB_LP:
@@ -12136,6 +12210,10 @@ FILE_EXISTS:	DB	0
 SEC_HIT_EOF:	DB	0
 HASH_IDX:	DB	0
 HASH_SEQ:	DB	0
+HASH_CNT:	DB	0
+HASH_CNT_PTR:	DW	0
+HASH_WR_PTR:	DW	0
+PRE_SYNC_VALID:	DB	0
 PLAN_N_UP:	DB	0
 PLAN_N_DN:	DB	0
 PLAN_N_DEL:	DB	0
@@ -12149,6 +12227,8 @@ MOD_CLN_CNT:	DW	0
 
 CUR_FSIZE:	DS	4,0
 CRC_REG:	DS	4,0
+CRC_TBL_VALID:	DB	0
+CRC_CNT:	DB	0
 EXP_CRC:	DS	4,0
 GET_OFF_LO:	DW	0
 GET_OFF_HI:	DW	0
@@ -12238,6 +12318,11 @@ HIST_BUF	EQU	HIST_DRAFT + HIST_STRIDE
 ; Mutually exclusive scratch overlays (keep LOCAL_STACK well below 0xCFC0):
 ;   - CME_BUF (3,840B) overlays UNSYNC_LIST (4,224B)
 ;   - FILE_LIST (1,408B) + CLONE_* (300B) overlay ALL_LIST (4,224B)
+;   - CRC_T0..CRC_T3 (1,024B, page-aligned) overlay TEXT_BUF (2,052B)
+CRC_T0		EQU	(TEXT_BUF + 255) & 0FF00H
+CRC_T1		EQU	CRC_T0 + 256
+CRC_T2		EQU	CRC_T0 + 512
+CRC_T3		EQU	CRC_T0 + 768
 CME_BUF		EQU	UNSYNC_LIST
 FILE_LIST	EQU	ALL_LIST
 CLONE_SUBDIR	EQU	ALL_LIST + (MAX_FILES * 11)
