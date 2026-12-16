@@ -1403,6 +1403,63 @@ def run_tests() -> bool:
         print("[+] Step 15: Encrypted-only sub=4, fast-plain, ENCRYPT=0|1, "
               "and logout revocation verified.", flush=True)
 
+        # ---- Step 16: Batched FNC_GIT_HASH & Post-Sync Cache Reuse ----
+        print("[*] Step 16: Testing batched hash list & post-sync cache "
+              "reuse...", flush=True)
+        # Send 2 entries in a single batched RESET|FINALIZE packet
+        b1 = b"BATCH1\r\n"
+        b2 = b"BATCH2\r\n"
+        myproj_dir = os.path.join(git_root, "my_z80app")
+        p_b1 = os.path.join(myproj_dir, "BATCH1.TXT")
+        p_b2 = os.path.join(myproj_dir, "BATCH2.TXT")
+        with open(p_b1, "wb") as fp:
+            fp.write(b"BATCH1\n")
+        with open(p_b2, "wb") as fp:
+            fp.write(b"BATCH2\n")
+        subprocess.run(
+            ["git", "add", "BATCH1.TXT", "BATCH2.TXT"],
+            cwd=myproj_dir, check=True,
+        )
+        e1 = name_to_fcb11("BATCH1.TXT") + struct.pack(
+            "<II", len(b1), crc32_u32(b1)
+        )
+        e2 = name_to_fcb11("BATCH2.TXT") + struct.pack(
+            "<II", len(b2), crc32_u32(b2)
+        )
+        batch_pl = (
+            bytes([sess9, 0, 0x03, len("MYPROJ")])
+            + b"MYPROJ"
+            + bytes([2])
+            + e1
+            + e2
+        )
+        rb = git_srv.handle_payload(sid, FNC_GIT_HASH_LIST, batch_pl)
+        if not rb or rb[0] != GIT_OK or rb[1] != 0 or rb[3] != 0:
+            print(f"[-] Step 16: Batched hash failed. Buffer: {repr(rb)}",
+                  flush=True)
+            return False
+        # Simulate git pull: modify BATCH1.TXT and delete BATCH2.TXT on host
+        with open(p_b1, "wb") as fp:
+            fp.write(b"BATCH1_NEW\n")
+        os.remove(p_b2)
+        # Post-sync sends FINALIZE-only (0x02, count=0, no RESET) reusing cache
+        fin_pl = bytes([sess9, 0, 0x02, len("MYPROJ")]) + b"MYPROJ\x00"
+        rf = git_srv.handle_payload(sid, FNC_GIT_HASH_LIST, fin_pl)
+        if not rf or rf[0] != GIT_OK or rf[2] < 1 or rf[3] != 1:
+            print(f"[-] Step 16: Post-sync cache reuse failed. "
+                  f"Buffer: {repr(rf)}", flush=True)
+            return False
+        # Verify BATCH2.TXT is in plan_delete (kind=2, idx=0)
+        rd = git_srv.handle_payload(
+            sid, FNC_GIT_HASH_LIST, bytes([sess9, 1, 2, 0])
+        )
+        if not rd or rd[0] != GIT_OK or rd[2:13] != name_to_fcb11("BATCH2.TXT"):
+            print(f"[-] Step 16: Expected BATCH2.TXT in plan_delete. "
+                  f"Buffer: {repr(rd)}", flush=True)
+            return False
+        print("[+] Step 16: Batched FNC_GIT_HASH and post-sync cache reuse "
+              "verified.", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)

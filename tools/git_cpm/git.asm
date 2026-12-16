@@ -415,6 +415,7 @@ RUN_GIT_CMD:
 	XOR	A
 	LD	(CME_USED_ED),A
 	LD	(CME_LOADED_TMP),A
+	LD	(PRE_SYNC_VALID),A
 	; Skip pre-sync for pure ref/history/remote/config commands
 	CALL	CHECK_NO_PRESYNC
 	JR	Z,RGC_PRE_OK
@@ -7468,12 +7469,16 @@ FMTF_ABORT:
 ; Pre-Sync (CP/M -> Linux) & Post-Sync (Linux -> CP/M)
 ;==============================================================================
 DO_PRE_SYNC:
+	XOR	A
+	LD	(PRE_SYNC_VALID),A
 	CALL	LOAD_FILES_MANIFEST
 	; If command is ADD <FILE>, append its 8.3 argument(s) to FILE_LIST
 	CALL	CHECK_CMD_ADD
 	CALL	Z,APPEND_ADD_ARGS
 	CALL	SEND_LOCAL_HASHES
 	RET	C
+	LD	A,1
+	LD	(PRE_SYNC_VALID),A
 	; Upload all items in plan_upload (kind=0)
 	LD	A,(PLAN_N_UP)
 	OR	A
@@ -7496,9 +7501,20 @@ DPS_NEXT:
 	RET
 
 DO_POST_SYNC:
+	LD	A,(PRE_SYNC_VALID)
+	OR	A
+	JR	Z,DPOS_FULL_HASH
+	XOR	A
+	LD	(PRE_SYNC_VALID),A
+	; Reuse host's cached local_hashes from DO_PRE_SYNC (0 disk reads!)
+	CALL	SEND_FINALIZE_ONLY_HASH
+	RET	C
+	JR	DPOS_PLAN_GO
+DPOS_FULL_HASH:
 	CALL	LOAD_FILES_MANIFEST
 	CALL	SEND_LOCAL_HASHES
 	RET	C
+DPOS_PLAN_GO:
 	; 1. Download all items in plan_download (kind=1)
 	LD	A,(PLAN_N_DN)
 	OR	A
@@ -7899,6 +7915,20 @@ SLH_FLUSH_BATCH:
 	LD	(HL),A
 	LD	HL,(HASH_WR_PTR)
 	JR	SLH_FINISH_TX
+
+SEND_FINALIZE_ONLY_HASH:
+	XOR	A
+	LD	(PLAN_N_UP),A
+	LD	(PLAN_N_DN),A
+	LD	(PLAN_N_DEL),A
+	LD	A,(ALLOW_TOOLS)
+	OR	A
+	LD	A,02H			; FINALIZE only (reuse host cache)
+	JR	Z,SFOH_GO
+	OR	FLAG_HASH_TOOLS
+SFOH_GO:
+	LD	(HASH_SEQ),A
+	JP	SEND_ONE_HASH_PKT_EMPTY
 
 SEND_ONE_HASH_PKT_EMPTY:
 	CALL	BUILD_HASH_HDR
@@ -12138,6 +12168,7 @@ HASH_SEQ:	DB	0
 HASH_CNT:	DB	0
 HASH_CNT_PTR:	DW	0
 HASH_WR_PTR:	DW	0
+PRE_SYNC_VALID:	DB	0
 PLAN_N_UP:	DB	0
 PLAN_N_DN:	DB	0
 PLAN_N_DEL:	DB	0
