@@ -229,6 +229,28 @@ When invoking Python build utilities directly outside of `make`, provide
 TOOLS_DIR=/tools python3 plugins/build_plugins.py
 ```
 
+### Native CP/M Build on SC131 / RC2014 (`SEZAS.COM` & `GIT.COM`)
+
+`SE.COM` can be assembled natively on RomWBW CP/M hardware using `SEZAS.COM`
+(with automatic HBIOS Far-RAM detection and `MD0:` RAM drive protection):
+
+```text
+J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+J>SEZAS -MMAP
+J>SUBMIT BUILDSE
+J>SENEW
+```
+
+- `src/BUILDSE.SUB` runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM`, emitting
+  `SENEW.COM` bit-for-bit identical to Linux-built `SE.COM` without
+  overwriting an installed `SE.COM`.
+- Offline non-`GIT.COM` transfers (XMODEM / SD card) are supported via
+  `HAL_MEM.ASM`, `HAL_STOR.ASM`, `HAL_CON.ASM`, and tracked `src/SE_VER.INC`.
+- Full instructions and `SEZAS` memory options (`-MAUTO`, `-MFAR`, `-MTPA`,
+  `-MBANKS N`, `-MMAP`) are documented in
+  [docs/SECZ80_USER_GUIDE.md](docs/SECZ80_USER_GUIDE.md) (Section 4.1.1) and
+  [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Example H).
+
 ---
 
 ## Python Environment & Automated Tools
