@@ -43,6 +43,10 @@ programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
      `.COM` tools (`SEZ*.COM`), fast Linux host cross-tools (`sezcc`,
      `sezcpp`, `sezp1`, `sezcg`, `sezopt`, `sezas`, `sezld`, `sezar`), and
      passes 3-stage Stage 2 == Stage 3 zero-diff self-hosting on RomWBW.
+   - Git-anchored auto-versioning: all 8 dual-target binaries accept `-V` /
+     `--version` (reporting `<tool> v<MAJOR.MINOR.PATCH> (<sha>, <date>)`),
+     generated at build time from `tools/secz80/SECZ80_VERSION` by
+     `tools/secz80/gen_secz80_version.py` into `tools/secz80/src/cz80_ver.h`.
 2. **In-Editor SE.COM Plugin (`SECZ80.PRL`)**:
    - Hand-crafted Z80 assembly single-pass C89-subset compiler running in a
      32 KB Far RAM bank (`+9,070 B` headroom, zero Bank 0 TPA used).
