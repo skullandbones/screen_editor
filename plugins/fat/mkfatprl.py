@@ -91,6 +91,8 @@ def main():
     header[0x23] = VER_FLAG_PRESENT
     dbytes = ver_entry["date"].encode("ascii")[:11]
     header[0x24:0x24 + len(dbytes)] = dbytes
+    sbytes = ver_entry["sha"].encode("ascii")[:7]
+    header[0x30:0x30 + len(sbytes)] = sbytes
 
     bitmap = build_reloc_bitmap(code_100, code_200)
 

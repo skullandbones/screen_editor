@@ -41,6 +41,8 @@ HDR_ABI_VERSION = 0x1E
 HDR_VER_OFFSET = 0x20
 HDR_VER_DATE_OFFSET = 0x24
 HDR_VER_DATE_LEN = 12
+HDR_VER_SHA_OFFSET = 0x30
+HDR_VER_SHA_LEN = 8
 VER_FLAG_PRESENT = 0x01
 HDR_MIN_SIZE = 256
 
@@ -215,6 +217,10 @@ def analyze_plugin_file(filepath, cpm_registry=None):
     ver_date = raw_date.split(b"\x00")[0].decode(
         "ascii", errors="replace"
     ).strip()
+    raw_sha = hdr[HDR_VER_SHA_OFFSET:HDR_VER_SHA_OFFSET + HDR_VER_SHA_LEN]
+    ver_sha = raw_sha.split(b"\x00")[0].decode(
+        "ascii", errors="replace"
+    ).strip()
 
     if cpm_registry is not None and plugin_name in cpm_registry:
         expected = cpm_registry[plugin_name]
@@ -227,6 +233,16 @@ def analyze_plugin_file(filepath, cpm_registry=None):
             errors.append(
                 f"Header version ({plugin_version}) mismatches "
                 f"plugins/VERSIONS.TXT ({expected['version']})"
+            )
+        elif ver_date != expected["date"]:
+            errors.append(
+                f"Header date ({ver_date!r}) mismatches "
+                f"resolved git date ({expected['date']!r})"
+            )
+        elif expected.get("sha") and ver_sha != expected["sha"]:
+            errors.append(
+                f"Header git SHA ({ver_sha!r}) mismatches "
+                f"resolved git SHA ({expected['sha']!r})"
             )
 
     # Format detection: PRL vs OVL
@@ -498,6 +514,7 @@ def analyze_plugin_file(filepath, cpm_registry=None):
         "ver_patch": ver_patch,
         "ver_flags": ver_flags,
         "ver_date": ver_date,
+        "ver_sha": ver_sha,
         "capabilities_raw": caps,
         "capabilities_hex": f"0x{caps:04X}",
         "capabilities": cap_flag_names,
@@ -551,10 +568,15 @@ def format_single_report(res, verbose=False, no_color=False):
     lines.append("=" * 80)
     lines.append(f"  Plugin Name        : {res['name']}")
     ver_str = res["plugin_version"] or "(unversioned)"
-    if res.get("ver_date"):
-        ver_str = f"v{ver_str} ({res['ver_date']})"
-    elif res["plugin_version"]:
+    if res["plugin_version"]:
         ver_str = f"v{ver_str}"
+        meta_parts = []
+        if res.get("ver_sha"):
+            meta_parts.append(res["ver_sha"])
+        if res.get("ver_date"):
+            meta_parts.append(res["ver_date"])
+        if meta_parts:
+            ver_str = f"{ver_str} ({', '.join(meta_parts)})"
     lines.append(f"  Plugin Version     : {ver_str}")
     lines.append(
         f"  Target Plugin ABI  : {res['abi_version_hex']}"

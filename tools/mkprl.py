@@ -55,6 +55,8 @@ VER_FLAG_PRESENT = 0x01
 HDR_VER_OFFSET = 0x20
 HDR_VER_DATE_OFFSET = 0x24
 HDR_VER_DATE_LEN = 12
+HDR_VER_SHA_OFFSET = 0x30
+HDR_VER_SHA_LEN = 8
 
 SIZE_MAP = {
     "4k": CAP_SIZE_4K,
@@ -109,7 +111,8 @@ def parse_version_tuple(ver_str):
 def create_header(name: str, prog_size: int, bss_size: int = 0,
                   load_addr: int = 0, capabilities: int = 0,
                   abi_version: int = DEFAULT_ABI_VERSION,
-                  version=None, ver_date: str = "") -> bytes:
+                  version=None, ver_date: str = "",
+                  ver_sha: str = "") -> bytes:
     header = bytearray(256)
     header[0] = 0x00
     struct.pack_into("<H", header, 0x01, prog_size)
@@ -143,6 +146,13 @@ def create_header(name: str, prog_size: int, bss_size: int = 0,
             header[HDR_VER_DATE_OFFSET:HDR_VER_DATE_OFFSET + len(dbytes)] = (
                 dbytes
             )
+        if ver_sha:
+            sbytes = ver_sha.strip().encode("ascii", errors="replace")[
+                :HDR_VER_SHA_LEN - 1
+            ]
+            header[HDR_VER_SHA_OFFSET:HDR_VER_SHA_OFFSET + len(sbytes)] = (
+                sbytes
+            )
 
     return bytes(header)
 
@@ -151,7 +161,8 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
              bss_size: int = 0, load_addr: int = 0, is_ovl: bool = False,
              capabilities: int = CAP_TPA_EXEC, size: str = "4k",
              abi_version: int = DEFAULT_ABI_VERSION,
-             version=None, ver_date: str = "") -> bytes:
+             version=None, ver_date: str = "",
+             ver_sha: str = "") -> bytes:
     size = size.lower()
     if size not in SIZE_MAP:
         raise ValueError(
@@ -188,7 +199,8 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
     if is_ovl:
         header = create_header(name, prog_size, bss_size, load_addr,
                                capabilities, abi_version,
-                               version=version, ver_date=ver_date)
+                               version=version, ver_date=ver_date,
+                               ver_sha=ver_sha)
         return header + code_100
     else:
         if code_200 is not None:
@@ -198,7 +210,8 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
         header = create_header(name, prog_size, bss_size, load_addr=0,
                                capabilities=capabilities,
                                abi_version=abi_version,
-                               version=version, ver_date=ver_date)
+                               version=version, ver_date=ver_date,
+                               ver_sha=ver_sha)
         return header + code_100 + bitmap
 
 def main():
@@ -246,6 +259,8 @@ def main():
                         help="Explicit plugin SemVer X.Y.Z (overrides registry)")
     parser.add_argument("--ver-date", default="",
                         help="Explicit ISO-8601 release date YYYY-MM-DD")
+    parser.add_argument("--ver-sha", default="",
+                        help="Explicit 7-char git short SHA (header 0x30)")
     parser.add_argument("--registry", default=None,
                         help="Path to plugins/VERSIONS.TXT registry")
     parser.add_argument("--no-registry", action="store_true", default=False,
@@ -334,6 +349,7 @@ def main():
 
     version = args.version
     ver_date = args.ver_date
+    ver_sha = args.ver_sha
     if version is None and not args.no_registry:
         tools_dir = os.path.dirname(os.path.abspath(__file__))
         if tools_dir not in sys.path:
@@ -344,12 +360,14 @@ def main():
             entry = pv.lookup_version(args.name, section="cpm", path=reg_path)
             version = (entry["major"], entry["minor"], entry["patch"])
             ver_date = ver_date or entry["date"]
+            ver_sha = ver_sha or entry["sha"]
         elif os.path.isfile(reg_path):
             reg = pv.load_registry(reg_path)
             entry = reg["cpm"].get(args.name.strip().upper())
             if entry:
                 version = (entry["major"], entry["minor"], entry["patch"])
                 ver_date = ver_date or entry["date"]
+                ver_sha = ver_sha or entry["sha"]
 
     result = make_prl(
         name=args.name,
@@ -363,6 +381,7 @@ def main():
         abi_version=args.abi_version,
         version=version,
         ver_date=ver_date,
+        ver_sha=ver_sha,
     )
 
     with open(args.output, "wb") as f:
