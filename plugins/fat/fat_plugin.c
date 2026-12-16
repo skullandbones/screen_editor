@@ -3,7 +3,7 @@
 /---------------------------------------------------------------------------*/
 
 #include "fat_plugin.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_cpm_fatfs.h"
 
 static FATFS     s_fs;
 static FIL       s_fil;

@@ -11,7 +11,7 @@
 
 #include <string.h>
 #include "beautify.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_beautify.h"
 
 #define BF_LINE_MAX 256
 
@@ -35,7 +35,8 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_bf_descriptor;
 }
 
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_BEAUTIFY_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_BEAUTIFY_STR,
+                               SE_LNX_PLUG_VER_BEAUTIFY_META)
 
 static int plugin_about(const se_host_api_t *host, void *arg)
 {

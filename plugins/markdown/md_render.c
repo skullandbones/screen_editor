@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "markdown.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_markdown.h"
 
 typedef struct {
     const se_host_api_t *host;

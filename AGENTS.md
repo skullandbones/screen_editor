@@ -188,6 +188,12 @@ Assisted-By: Antigravity
 4. **Plugin ABI Conformance & Loadable Plugin Discipline**:
    * All CP/M plugins (4KB, 16KB, 32KB) must pass validation via
      `python3 check_plugin.py --all` or `make check-plugins`.
+   * **Git-Anchored Plugin Versioning**: `plugins/VERSIONS.TXT` stores only
+     curated `MAJOR.MINOR` bases; `tools/plugin_versions.py` derives `PATCH`,
+     `DATE`, and 7-char `SHA` per plugin automatically. Use
+     `python3 tools/plugin_versions.py --bump <cpm|linux> <ID> <major|minor>`
+     only for intentional semantic bumps, and verify built binaries with
+     `python3 tools/plugin_versions.py --summary all --strict` before release.
    * **Linux SE Loadable Plugin Mandate**: Built-in plugins should be strictly
      avoided in preference to using loadable `.so` shared library plugins.
      All plugin capabilities across Linux SE variants must be implemented as

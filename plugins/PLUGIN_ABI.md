@@ -92,12 +92,18 @@ All plugins are standard Digital Research CP/M 3 binary files consisting of:
 | `22h` | 1 | Byte | `VER_PATCH` | Plugin semantic patch version (`0..255`) |
 | `23h` | 1 | Byte | `VER_FLAGS` | Bit 0 (`0x01`) = version valid; 1..7 = 0 |
 | `24h..2Fh` | 12 | ASCII | `VER_DATE` | Null-padded ISO date (`YYYY-MM-DD`) |
-| `30h..FFh` | 208 | Bytes | `PADDING` | Zero-filled padding to 256B |
+| `30h..37h` | 8 | ASCII | `VER_SHA` | 7-char lowercase git SHA + NUL (`00h`) |
+| `38h..FFh` | 200 | Bytes | `PADDING` | Zero-filled padding to 256B |
 
-> Independent plugin versions are managed in `plugins/VERSIONS.TXT` with
-> separate `[cpm]` and `[linux]` sections, parsed by `tools/plugin_versions.py`,
-> stamped into `.PRL`/`.OVL` headers by `tools/mkprl.py`, and audited by
-> `check_plugin.py`.
+> Independent plugin `MAJOR.MINOR` bases are curated in `plugins/VERSIONS.TXT`
+> with separate `[cpm]` and `[linux]` sections. `tools/plugin_versions.py`
+> resolves each plugin's `PATCH` count (`0..255`), ISO-8601 `DATE`, 7-char git
+> `SHA`, and uncommitted `+<crc4>` state automatically from git commits
+> touching that plugin's source files since its `MAJOR.MINOR` anchor commit
+> (including retroactive history across legacy `X.Y.Z YYYY-MM-DD` entries).
+> `tools/mkprl.py` and `plugins/fat/mkfatprl.py` stamp `0x20..0x37` into
+> `.PRL`/`.OVL` headers, `check_plugin.py` enforces version/date/SHA parity,
+> and `--strict` fails builds when any plugin has uncommitted edits.
 
 ### Capabilities Bitflags (`1Ch..1Dh`)
 
@@ -842,19 +848,23 @@ The descriptor provides:
 - `char description[48]`: Null-terminated brief description.
 - Action entry points: `execute`, `about`, `config`, `vfs_dispatch`.
 
-Each `.so` plugin should also declare its version via
-`SE_PLUGIN_DECLARE_VERSION(...)` from `src/include/se_plugin_abi.h` (zero ABI
-break; `SE_PLUGIN_ABI_VERSION` remains `0x0117`), sourced from the `[linux]`
-section of `plugins/VERSIONS.TXT` via generated `plugins/plugin_versions.h`:
+Each `.so` plugin declares its auto-resolved version and git metadata via
+`SE_PLUGIN_DECLARE_VERSION_META(...)` from `src/include/se_plugin_abi.h` (zero
+ABI break; `SE_PLUGIN_ABI_VERSION` remains `0x0117`), sourced from the
+`[linux]` section of `plugins/VERSIONS.TXT` via generated per-plugin headers
+(`plugins/ver_gen/ver_linux_<name>.h`, plus `plugins/plugin_versions.h`):
 ```c
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_WORDCNT_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_WORDCNT_STR,
+                               SE_LNX_PLUG_VER_WORDCNT_META)
 ```
-This macro both:
-- Embeds the NUL-terminated semver string (e.g. `"0.1.0\0"`) into a read-only
-  ELF section named `.se_version` (`SE_PLUGIN_VER_SECTION`) for architecture-
-  independent static inspection by `tools/plugin_versions.py`.
-- Exports `const char *se_plugin_get_version(void)` returning that exact
-  string so runtime `dlsym()` and static ELF metadata stay strictly identical.
+This macro:
+- Embeds the NUL-terminated semver string (e.g. `"0.1.2\0"`) into read-only ELF
+  section `.se_version` (`SE_PLUGIN_VER_SECTION`) for static inspection and
+  exports `const char *se_plugin_get_version(void)` returning that exact string.
+- Embeds the NUL-terminated git provenance string
+  `"<sha> <YYYY-MM-DD>[ +<crc4>]\0"` into read-only ELF section
+  `.se_version_meta` (`SE_PLUGIN_VER_META_SEC`) for offline verification by
+  `tools/plugin_versions.py --summary linux [--strict]`.
 
 Hosts resolve `se_plugin_get_version` via `dlsym()` and display `"--"` when
 absent on legacy `.so` binaries. Static tooling falls back to `objdump`

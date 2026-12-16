@@ -168,6 +168,11 @@ STR_ABOUT_MSG:
 	DB	"+--------------------------------------------------+",13,10
 	DB	"|      NEXTFS.PRL - NextZXOS Host VFS Driver       |",13,10
 	DB	"+--------------------------------------------------+",13,10
+	DB	"| Version: "
+	INCLUDE	"ver_gen/ver_nextfs.inc"
+	DB	" ("
+	INCLUDE	"ver_gen/date_nextfs.inc"
+	DB	")                     |",13,10
 	DB	"| Transparent access to NextZXOS native host       |",13,10
 	DB	"| drives (FAT32 SD card C:, RAM disk M:, etc.)     |",13,10
 	DB	"| for SE_NEXT.COM without CP/M BDOS errors.        |",13,10

@@ -28,7 +28,7 @@
 #include <unistd.h>
 
 #include "se_plugin_abi.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_filemgr.h"
 
 #define FM_MAX_TREE     256
 #define FM_MAX_FILES    1024
@@ -1285,4 +1285,5 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_filemgr_desc;
 }
 
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_FILEMGR_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_FILEMGR_STR,
+                               SE_LNX_PLUG_VER_FILEMGR_META)

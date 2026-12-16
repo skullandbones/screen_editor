@@ -13,7 +13,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "markdown.h"
-#include "../plugin_versions.h"
+#include "../ver_gen/ver_linux_markdown.h"
 
 static int plugin_execute(const se_host_api_t *host, void *arg);
 static int plugin_about(const se_host_api_t *host, void *arg);
@@ -35,7 +35,8 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_md_descriptor;
 }
 
-SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_MARKDOWN_STR)
+SE_PLUGIN_DECLARE_VERSION_META(SE_LNX_PLUG_VER_MARKDOWN_STR,
+                               SE_LNX_PLUG_VER_MARKDOWN_META)
 
 static int plugin_about(const se_host_api_t *host, void *arg)
 {

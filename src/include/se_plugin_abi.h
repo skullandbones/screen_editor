@@ -27,6 +27,7 @@ extern "C" {
 #define SE_PLUGIN_ENTRY_SYM     "se_plugin_get_descriptor"
 #define SE_PLUGIN_VER_SYM       "se_plugin_get_version"
 #define SE_PLUGIN_VER_SECTION   ".se_version"
+#define SE_PLUGIN_VER_META_SEC  ".se_version_meta"
 
 /* Capability Bitflags */
 #define SE_CAP_DOC_MUTATE       0x0004      /* Modifies document content */
@@ -126,9 +127,15 @@ typedef const char *(*se_plugin_get_ver_fn)(void);
     __attribute__((section(SE_PLUGIN_VER_SECTION), used)) \
     static const char se_plugin_elf_version_[] = (ver_str); \
     const char *se_plugin_get_version(void) { return se_plugin_elf_version_; }
+#define SE_PLUGIN_DECLARE_VERSION_META(ver_str, meta_str) \
+    SE_PLUGIN_DECLARE_VERSION(ver_str) \
+    __attribute__((section(SE_PLUGIN_VER_META_SEC), used)) \
+    static const char se_plugin_elf_ver_meta_[] = (meta_str);
 #else
 #define SE_PLUGIN_DECLARE_VERSION(ver_str) \
     const char *se_plugin_get_version(void) { return (ver_str); }
+#define SE_PLUGIN_DECLARE_VERSION_META(ver_str, meta_str) \
+    SE_PLUGIN_DECLARE_VERSION(ver_str)
 #endif
 
 #ifdef __cplusplus
