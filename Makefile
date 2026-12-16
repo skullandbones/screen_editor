@@ -576,26 +576,39 @@ se-next-cpm: $(TARGET_NEXT_CPM)
 
 se-next-native: $(TARGET_NEXT_NEX) $(TARGET_NEXT_DOT)
 
-$(TARGET): $(ASM_SRC)
+SE_ASM_CORE_DEPS = src/SE_VERSION tools/gen_se_version.py \
+	$(wildcard src/core/*.asm) \
+	$(filter-out src/include/se_version.inc,$(wildcard src/include/*.inc))
+SE_CPM_DEPS = $(ASM_SRC) $(SE_ASM_CORE_DEPS) $(wildcard src/hal/cpm/*.asm)
+SE_NEXT_CPM_DEPS = $(ASM_SRC_NEXT_CPM) $(SE_ASM_CORE_DEPS) \
+	$(wildcard src/hal/next_cpm/*.asm)
+SE_NEXT_NAT_DEPS = $(ASM_SRC_NEXT) $(SE_ASM_CORE_DEPS) \
+	$(wildcard src/hal/next/*.asm)
+
+$(TARGET): $(SE_CPM_DEPS)
+	@python3 tools/gen_se_version.py
 	@echo "==> Assembling $(TARGET) with z88dk-z80asm..."
 	$(Z80ASM) -b -m -s -o=$(TARGET) $(ASM_SRC)
 	@echo "==> Auditing CCP preservation and page alignment margin..."
 	python3 check_ccp.py $(TARGET)
 
-$(TARGET_NEXT_CPM): $(ASM_SRC_NEXT_CPM)
+$(TARGET_NEXT_CPM): $(SE_NEXT_CPM_DEPS)
+	@python3 tools/gen_se_version.py
 	@echo "==> Assembling $(TARGET_NEXT_CPM) with z88dk-z80asm..."
 	$(Z80ASM) -b -m -s -o=$(TARGET_NEXT_CPM) $(ASM_SRC_NEXT_CPM)
 	@echo "==> Auditing $(TARGET_NEXT_CPM) CCP preservation and margin..."
 	python3 check_ccp.py $(TARGET_NEXT_CPM)
 
-$(TARGET_NEXT_NEX): $(ASM_SRC_NEXT)
+$(TARGET_NEXT_NEX): $(SE_NEXT_NAT_DEPS)
+	@python3 tools/gen_se_version.py
 	@echo "==> Assembling $(TARGET_NEXT_NEX) with z88dk-z80asm..."
 	$(Z80ASM) -b -m -s -o=SE_NEX.BIN $(ASM_SRC_NEXT)
 	python3 tools/build_nex.py --bin SE_NEX.BIN --map SE_NEX.map \
 		--out SE.nex
 	cp -f SE.nex $(TARGET_NEXT_NEX)
 
-$(TARGET_NEXT_DOT): $(ASM_SRC_NEXT)
+$(TARGET_NEXT_DOT): $(SE_NEXT_NAT_DEPS)
+	@python3 tools/gen_se_version.py
 	@echo "==> Assembling $(TARGET_NEXT_DOT) with z88dk-z80asm..."
 	$(Z80ASM) -DNEXT_DOT_COMMAND -b -m -s -o=dot_se.bin $(ASM_SRC_NEXT)
 	cp -f dot_se.bin $(TARGET_NEXT_DOT)
@@ -1164,5 +1177,6 @@ clean:
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
 		plugins/*.lst plugins/*.sym plugins/*.so \
 		plugins/plugin_versions.h plugins/plugin_versions.inc \
+		src/include/se_version.inc \
 		ports/perl/lib/se_plugin_bridge.so
 	rm -rf plugins/ver_gen

@@ -5129,8 +5129,7 @@ STR_VAL_PLUG_DIS:	DB	"DISABLED",13,10,0
 ; About Screen Strings
 ;------------------------------------------------------------------------------
 STR_ABOUT_TITLE:	DB	"SE - Screen Editor", "$"
-STR_ABOUT_VERSION:
-	DB	"version 1.4.0 (2026-12-05) (Z80 Assembly)", "$"
+	INCLUDE "include/se_version.inc"
 STR_ABOUT_AUTHOR:	DB	"by Dean Jenkins", "$"
 
 STR_ABOUT_AI:
