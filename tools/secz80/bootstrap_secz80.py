@@ -65,13 +65,13 @@ HEADERS = [
 TOOLS = [
     ("SEZAR.COM",  "AR",  ["CZBIO", "CZAR"]),
     ("SECZ80.COM", "DRV", ["CZBIO", "CZDRV"]),
-    ("SEZCPP.COM", "CPP", ["CZBIO", "CZCPP"]),
+    ("SEZCPP.COM", "CPP", ["CZBIO", "CZFAR", "CZCPP"]),
     ("SEZAS.COM",  "AS",  ["CZBIO", "CZFAR", "CZAS"]),
-    ("SEZLD.COM",  "LD",  ["CZBIO", "CZLD"]),
-    ("SEZOPT.COM", "OPT", ["CZIO", "CZOPT"]),
-    ("SEZP1.COM",  "P1",  ["CZBIO", "CZP1IO", "CZP1LX",
+    ("SEZLD.COM",  "LD",  ["CZBIO", "CZFAR", "CZLD"]),
+    ("SEZOPT.COM", "OPT", ["CZIO", "CZFAR", "CZOPT"]),
+    ("SEZP1.COM",  "P1",  ["CZBIO", "CZFAR", "CZP1IO", "CZP1LX",
                            "CZP1EX", "CZP1ST", "CZP1MN"]),
-    ("SEZCG.COM",  "CG",  ["CZBIO", "CZCG"]),
+    ("SEZCG.COM",  "CG",  ["CZBIO", "CZFAR", "CZCG"]),
 ]
 
 
@@ -407,13 +407,13 @@ def build_stage_native(stage_num, tool_dir, out_dir, img_file,
                             expect_ok="SEZP1: OK ->", timeout=480.0)
                 run_cpm_cmd(master, "ERA A:T.I", timeout=20.0)
                 run_cpm_cmd(master, "SEZCG C:T.IR C:T.S0",
-                            expect_ok="SEZCG: OK ->", timeout=480.0)
+                            expect_ok="SEZCG: OK ->", timeout=900.0)
                 run_cpm_cmd(master, "ERA C:T.IR", timeout=20.0)
                 run_cpm_cmd(master, "SEZOPT C:T.S0 C:T.ASM",
-                            expect_ok="SEZOPT: OK ->", timeout=720.0)
+                            expect_ok="SEZOPT: OK ->", timeout=2400.0)
                 run_cpm_cmd(master, "ERA C:T.S0", timeout=20.0)
                 run_cpm_cmd(master, f"SEZAS -O {stem}.OBJ C:T.ASM",
-                            expect_ok="SEZAS: OK ->", timeout=720.0)
+                            expect_ok="SEZAS: OK ->", timeout=1200.0)
                 dt = time.time() - t_s
             finally:
                 proc.kill()
@@ -427,8 +427,9 @@ def build_stage_native(stage_num, tool_dir, out_dir, img_file,
             with print_lock:
                 done_cnt[0] += 1
                 if verbose:
-                    print(f"    [{pfx} {done_cnt[0]:2d}/14] {c_name:14s} -> "
-                          f"{stem}.OBJ ({dt:.1f}s)", flush=True)
+                    print(f"    [{pfx} {done_cnt[0]:2d}/{len(SOURCES)}] "
+                          f"{c_name:14s} -> {stem}.OBJ ({dt:.1f}s)",
+                          flush=True)
             return stem, out_obj
         finally:
             if os.path.exists(w_img):
@@ -459,7 +460,7 @@ def build_stage_native(stage_num, tool_dir, out_dir, img_file,
                 cmd = (f"SEZLD -M -O {out_n} CRT0.OBJ "
                        f"{obj_args} LIBC.LIB")
                 run_cpm_cmd(master, cmd, expect_ok=f"SEZLD: OK -> {out_n}",
-                            timeout=600.0)
+                            timeout=900.0)
                 dt = time.time() - t_l
             finally:
                 proc.kill()

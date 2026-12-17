@@ -9,11 +9,11 @@
 #include "cz80_ver.h"
 
 #ifdef __CPM__
-#define AS_TPA_SYMS     80
+#define AS_TPA_SYMS     64
 #define AS_HASH_SZ      256
 #define AS_CACHE_SZ     32
-#define AS_SD_MAX       64
-#define AS_SD_POOL      512
+#define AS_SD_MAX       32
+#define AS_SD_POOL      256
 #else
 #define AS_TPA_SYMS     256
 #define AS_HASH_SZ      256
@@ -21,6 +21,10 @@
 #define AS_SD_MAX       256
 #define AS_SD_POOL      2560
 #endif
+#define AS_SD_FAR_MAX   256
+#define AS_SD_FAR_POOL  2560
+#define AS_SD_FAR_BASE  0x7000U
+#define AS_SD_FAR_META  0x7A00U
 #define AS_FAR_MAX_SYMS 4096
 #define AS_SYM_NAME_MAX 64
 #define AS_INC_MAX      4
@@ -141,10 +145,11 @@ static unsigned int  s_slbl_val[AS_MAX_SLBL];
 static unsigned char s_slbl_dup[(AS_MAX_SLBL + 7) / 8];
 static unsigned char s_sd_pool[AS_SD_POOL];
 static unsigned int  s_sd_off[AS_SD_MAX];
-static unsigned char s_sd_len[AS_SD_MAX];
+static unsigned char s_sd_len[AS_SD_FAR_MAX];
 static unsigned int  s_sd_pc[AS_SD_MAX];
 static unsigned int  s_sd_cnt = 0;
 static unsigned int  s_sd_used = 0;
+static unsigned char s_sd_far = 0;
 static unsigned char s_cur_str[AS_SD_LEN];
 static int           s_cap_sid = -1;
 static unsigned int  s_cap_pc = 0;
@@ -259,8 +264,10 @@ static int far_put_new(unsigned int idx, const char *name, unsigned char sec,
     unsigned int nlen = cz_b_strlen(name);
     unsigned int k;
 
+    unsigned int bnk_lim = (s_far_nbnk == 1) ? AS_SD_FAR_BASE : CZ_FAR_BANK_SZ;
+
     if (nlen >= AS_SYM_NAME_MAX) nlen = AS_SYM_NAME_MAX - 1;
-    if (s_far_noff + 1U + nlen > CZ_FAR_BANK_SZ) {
+    if (s_far_noff + 1U + nlen > bnk_lim) {
         s_far_nbnk++;
         s_far_noff = 0;
     }
@@ -662,6 +669,36 @@ static int get_code_anchor(void)
     return s_anc_code;
 }
 
+static void sd_far_put_meta(unsigned int idx, unsigned int off,
+                            unsigned int pc)
+{
+    unsigned char m[4];
+    m[0] = (unsigned char)(off & 0xFFU);
+    m[1] = (unsigned char)((off >> 8) & 0xFFU);
+    m[2] = (unsigned char)(pc & 0xFFU);
+    m[3] = (unsigned char)((pc >> 8) & 0xFFU);
+    cz_far_rw(&s_far_info, 1, AS_SD_FAR_META + idx * 4U, m, 4, 1);
+}
+
+static int sd_far_promote(void)
+{
+    unsigned int i;
+    if (s_sd_far) return 1;
+    if (s_mem_policy == CZ_MEM_TPA || !s_far_info.safe_ok ||
+        s_far_info.max_banks < 2) {
+        return 0;
+    }
+    if (!s_far_active && !far_activate()) return 0;
+    if (s_sd_used > 0) {
+        cz_far_rw(&s_far_info, 1, AS_SD_FAR_BASE, s_sd_pool, s_sd_used, 1);
+    }
+    for (i = 0; i < s_sd_cnt; i++) {
+        sd_far_put_meta(i, s_sd_off[i], s_sd_pc[i]);
+    }
+    s_sd_far = 1;
+    return 1;
+}
+
 static void flush_pending_str(void)
 {
     unsigned int i, j;
@@ -669,12 +706,28 @@ static void flush_pending_str(void)
     if (s_pass == 1 && s_cap_ok && s_cap_len > 0) {
         for (i = 0; i < s_sd_cnt; i++) {
             if ((unsigned int)s_sd_len[i] == s_cap_len) {
-                unsigned char *sp = s_sd_pool + s_sd_off[i];
-                for (j = 0; j < s_cap_len; j++) {
-                    if (sp[j] != s_cur_str[j]) break;
+                unsigned int spc;
+                if (s_sd_far) {
+                    unsigned char m[4];
+                    unsigned int soff;
+                    cz_far_rw(&s_far_info, 1, AS_SD_FAR_META + i * 4U,
+                              m, 4, 0);
+                    soff = (unsigned int)m[0] | ((unsigned int)m[1] << 8);
+                    spc = (unsigned int)m[2] | ((unsigned int)m[3] << 8);
+                    cz_far_rw(&s_far_info, 1, AS_SD_FAR_BASE + soff,
+                              s_far_nb, s_cap_len, 0);
+                    for (j = 0; j < s_cap_len; j++) {
+                        if (s_far_nb[j] != s_cur_str[j]) break;
+                    }
+                } else {
+                    unsigned char *sp = s_sd_pool + s_sd_off[i];
+                    spc = s_sd_pc[i];
+                    for (j = 0; j < s_cap_len; j++) {
+                        if (sp[j] != s_cur_str[j]) break;
+                    }
                 }
                 if (j == s_cap_len) {
-                    s_slbl_val[s_cap_sid] = s_sd_pc[i];
+                    s_slbl_val[s_cap_sid] = spc;
                     s_slbl_dup[s_cap_sid >> 3] |=
                         (unsigned char)(1U << (s_cap_sid & 7));
                     s_pc[CZ_SEC_DATA] = s_cap_pc;
@@ -683,7 +736,22 @@ static void flush_pending_str(void)
                 }
             }
         }
-        if (s_sd_cnt < AS_SD_MAX && s_sd_used + s_cap_len <= AS_SD_POOL) {
+        if (!s_sd_far && (s_sd_cnt >= AS_SD_MAX ||
+                          s_sd_used + s_cap_len > AS_SD_POOL)) {
+            sd_far_promote();
+        }
+        if (s_sd_far) {
+            if (s_sd_cnt < AS_SD_FAR_MAX &&
+                s_sd_used + s_cap_len <= AS_SD_FAR_POOL) {
+                cz_far_rw(&s_far_info, 1, AS_SD_FAR_BASE + s_sd_used,
+                          s_cur_str, s_cap_len, 1);
+                sd_far_put_meta(s_sd_cnt, s_sd_used, s_cap_pc);
+                s_sd_len[s_sd_cnt] = (unsigned char)s_cap_len;
+                s_sd_used += s_cap_len;
+                s_sd_cnt++;
+            }
+        } else if (s_sd_cnt < AS_SD_MAX &&
+                   s_sd_used + s_cap_len <= AS_SD_POOL) {
             s_sd_off[s_sd_cnt] = s_sd_used;
             s_sd_len[s_sd_cnt] = (unsigned char)s_cap_len;
             s_sd_pc[s_sd_cnt] = s_cap_pc;
@@ -2553,7 +2621,7 @@ static int run_sezas(int argc, char **argv)
 
     s_sym_cnt = 0; s_rel_cnt = 0; s_err_cnt = 0;
     s_flat_bin = 0; s_org = 0; s_obj_flags = CZ_FLG_REL;
-    s_sd_cnt = 0; s_sd_used = 0; s_cap_sid = -1; s_skip_dup = 0;
+    s_sd_cnt = 0; s_sd_used = 0; s_sd_far = 0; s_cap_sid = -1; s_skip_dup = 0;
     s_anc_code = -1; s_anc_data = -1; s_anc_seq = 0;
     s_mem_policy = CZ_MEM_AUTO;
     s_req_banks = 0;

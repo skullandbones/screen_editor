@@ -105,56 +105,45 @@ static void put_hex2(unsigned char v)
     cz_con_putc(hx[v & 0x0F]);
 }
 
+static unsigned char hb_sys(unsigned char b, unsigned char c)
+{
+    g_czf_b = b;
+    g_czf_c = c;
+    hb_call_sys();
+    return g_czf_ra;
+}
+
 void cz_far_probe(CzFarInfo *out, unsigned char req_cap)
 {
-    unsigned int last_app;
+    unsigned char *p = (unsigned char *)out;
+    unsigned int i, last_app;
 
-    out->hbios_ok = 0;
-    out->rom_banks = 0;
-    out->ram_banks = 0;
+    for (i = 0; i < sizeof(CzFarInfo); i++) p[i] = 0;
     out->bios_bank = 0x80;
     out->tpa_bank = 0x8E;
-    out->app_first = 0;
-    out->app_count = 0;
-    out->safe_ok = 0;
-    out->max_banks = 0;
 
     /* 1. Verify RomWBW HBIOS presence via SYSGET 0xF8/0x00 */
-    g_czf_b = 0xF8;
-    g_czf_c = 0x00;
-    hb_call_sys();
-    if (g_czf_ra != 0) return;
+    if (hb_sys(0xF8, 0x00) != 0) return;
     out->hbios_ok = 1;
 
     /* 2. Query MEMINFO (SYSGET 0xF8/0xF1): D=ROM banks, E=RAM banks */
-    g_czf_b = 0xF8;
-    g_czf_c = 0xF1;
-    hb_call_sys();
-    if (g_czf_ra == 0) {
+    if (hb_sys(0xF8, 0xF1) == 0) {
         out->rom_banks = (unsigned char)((g_czf_rde >> 8) & 0xFF);
         out->ram_banks = (unsigned char)(g_czf_rde & 0xFF);
     }
 
     /* 3. Query BIOS bank ID (SYSGET 0xF8/0xF2): D=BIOS bank */
-    g_czf_b = 0xF8;
-    g_czf_c = 0xF2;
-    hb_call_sys();
-    if (g_czf_ra == 0) {
+    if (hb_sys(0xF8, 0xF2) == 0) {
         unsigned char bb = (unsigned char)((g_czf_rde >> 8) & 0xFF);
         if (bb != 0) out->bios_bank = bb;
     }
 
     /* 4. Query current TPA bank ID (CURBNK 0xF3): C=TPA bank */
-    g_czf_b = 0xF3;
-    g_czf_c = 0x00;
-    hb_call_sys();
+    hb_sys(0xF3, 0x00);
     out->tpa_bank = (unsigned char)(g_czf_rbc & 0xFF);
 
     /* 5. Query Application Far RAM banks (SYSGET 0xF8/0xF5): H=first, L=cnt */
-    g_czf_b = 0xF8;
-    g_czf_c = 0xF5;
-    hb_call_sys();
-    if (g_czf_ra != 0) return;
+    if (hb_sys(0xF8, 0xF5) != 0) return;
     out->app_first = (unsigned char)((g_czf_rhl >> 8) & 0xFF);
     out->app_count = (unsigned char)(g_czf_rhl & 0xFF);
     if (out->app_first == 0xFF || out->app_count == 0) {
@@ -175,8 +164,9 @@ void cz_far_probe(CzFarInfo *out, unsigned char req_cap)
     if (req_cap > 0 && req_cap < out->max_banks) out->max_banks = req_cap;
 }
 
-int cz_far_write(const CzFarInfo *info, unsigned char bank_idx,
-                 unsigned int far_off, const void *src, unsigned int len)
+static int cz_far_xfer(const CzFarInfo *info, unsigned char bank_idx,
+                       unsigned int far_off, unsigned int buf_addr,
+                       unsigned int len, unsigned char is_wr)
 {
     unsigned char phys;
     if (!info || !info->safe_ok || len == 0) return 0;
@@ -184,31 +174,39 @@ int cz_far_write(const CzFarInfo *info, unsigned char bank_idx,
     if (far_off >= CZ_FAR_BANK_SZ || len > CZ_FAR_BANK_SZ - far_off) return 0;
     phys = (unsigned char)(info->app_first + bank_idx);
     if (phys <= info->bios_bank || phys >= info->tpa_bank) return 0;
-    g_czf_d = phys;
-    g_czf_e = info->tpa_bank;
+    if (is_wr) {
+        g_czf_d = phys;
+        g_czf_e = info->tpa_bank;
+        g_czf_rhl = buf_addr;
+        g_czf_de = far_off;
+    } else {
+        g_czf_d = info->tpa_bank;
+        g_czf_e = phys;
+        g_czf_rhl = far_off;
+        g_czf_de = buf_addr;
+    }
     g_czf_hl = len;
-    g_czf_rhl = (unsigned int)src;
-    g_czf_de = far_off;
     hb_do_bnkcpy();
     return 1;
+}
+
+int cz_far_rw(const CzFarInfo *info, unsigned char bank_idx,
+              unsigned int far_off, void *buf, unsigned int len,
+              unsigned char is_wr)
+{
+    return cz_far_xfer(info, bank_idx, far_off, (unsigned int)buf, len, is_wr);
+}
+
+int cz_far_write(const CzFarInfo *info, unsigned char bank_idx,
+                 unsigned int far_off, const void *src, unsigned int len)
+{
+    return cz_far_xfer(info, bank_idx, far_off, (unsigned int)src, len, 1);
 }
 
 int cz_far_read(const CzFarInfo *info, unsigned char bank_idx,
                 unsigned int far_off, void *dst, unsigned int len)
 {
-    unsigned char phys;
-    if (!info || !info->safe_ok || len == 0) return 0;
-    if (bank_idx >= info->max_banks || bank_idx >= info->app_count) return 0;
-    if (far_off >= CZ_FAR_BANK_SZ || len > CZ_FAR_BANK_SZ - far_off) return 0;
-    phys = (unsigned char)(info->app_first + bank_idx);
-    if (phys <= info->bios_bank || phys >= info->tpa_bank) return 0;
-    g_czf_d = info->tpa_bank;
-    g_czf_e = phys;
-    g_czf_hl = len;
-    g_czf_rhl = far_off;
-    g_czf_de = (unsigned int)dst;
-    hb_do_bnkcpy();
-    return 1;
+    return cz_far_xfer(info, bank_idx, far_off, (unsigned int)dst, len, 0);
 }
 
 void cz_far_host_free(void)
@@ -271,6 +269,14 @@ int cz_far_read(const CzFarInfo *info, unsigned char bank_idx,
     return 1;
 }
 
+int cz_far_rw(const CzFarInfo *info, unsigned char bank_idx,
+              unsigned int far_off, void *buf, unsigned int len,
+              unsigned char is_wr)
+{
+    return is_wr ? cz_far_write(info, bank_idx, far_off, buf, len)
+                 : cz_far_read(info, bank_idx, far_off, buf, len);
+}
+
 void cz_far_host_free(void)
 {
     int i;
@@ -284,14 +290,33 @@ void cz_far_host_free(void)
 
 #endif /* __CPM__ */
 
+static void put_hex2h(unsigned char v) CZ_FAST
+{
+    put_hex2(v);
+    cz_con_putc('h');
+}
+
+static void put_nx32k(unsigned char n) CZ_FAST
+{
+    cz_con_udec(n);
+    cz_con_puts("x32K=");
+    cz_con_udec((unsigned int)n * 32U);
+    cz_con_putc('K');
+}
+
+static void put_tag(const char *tool, const char *msg)
+{
+    cz_con_puts(tool);
+    cz_con_puts(": ");
+    cz_con_puts(msg);
+}
+
 void cz_far_print_probe(const char *tool, const CzFarInfo *info,
                         unsigned char policy, unsigned int tpa_cap,
                         unsigned int far_cap, unsigned char plan_banks)
 {
-    const char *pstr = (policy == CZ_MEM_FAR) ? "FAR" :
-                       ((policy == CZ_MEM_TPA) ? "TPA" : "AUTO");
-    cz_con_puts(tool);
-    cz_con_puts(": Mem probe: HBIOS=");
+    static const char * const pnames[3] = { "AUTO", "FAR", "TPA" };
+    put_tag(tool, "Mem probe: HBIOS=");
     cz_con_puts(info->hbios_ok ? "yes" : "no");
     if (info->hbios_ok) {
         cz_con_puts(" TotalRAM=");
@@ -299,45 +324,36 @@ void cz_far_print_probe(const char *tool, const CzFarInfo *info,
         cz_con_puts("K (");
         cz_con_udec(info->ram_banks);
         cz_con_puts("x32K) BIOS=");
-        put_hex2(info->bios_bank);
-        cz_con_puts("h TPA=");
-        put_hex2(info->tpa_bank);
-        cz_con_puts("h");
+        put_hex2h(info->bios_bank);
+        cz_con_puts(" TPA=");
+        put_hex2h(info->tpa_bank);
     }
     cz_con_putc('\n');
 
-    cz_con_puts(tool);
+    put_tag(tool, "Safe AppFar: ");
     if (info->safe_ok) {
-        unsigned char last_b =
-            (unsigned char)(info->app_first + info->app_count - 1);
-        cz_con_puts(": Safe AppFar: ");
-        put_hex2(info->app_first);
-        cz_con_puts("h..");
-        put_hex2(last_b);
-        cz_con_puts("h (");
-        cz_con_udec(info->app_count);
-        cz_con_puts("x32K=");
-        cz_con_udec((unsigned int)info->app_count * 32U);
-        cz_con_puts("K; MD0 <");
-        put_hex2(info->app_first);
-        cz_con_puts("h protected)\n");
+        put_hex2h(info->app_first);
+        cz_con_puts("..");
+        put_hex2h((unsigned char)(info->app_first + info->app_count - 1));
+        cz_con_puts(" (");
+        put_nx32k(info->app_count);
+        cz_con_puts("; MD0 <");
+        put_hex2h(info->app_first);
+        cz_con_puts(" protected)\n");
     } else {
-        cz_con_puts(": Safe AppFar: none (TPA-only fallback)\n");
+        cz_con_puts("none (TPA-only fallback)\n");
     }
 
-    cz_con_puts(tool);
-    cz_con_puts(": Mem policy=");
-    cz_con_puts(pstr);
+    put_tag(tool, "Mem policy=");
+    cz_con_puts(pnames[policy <= 2 ? policy : 0]);
     cz_con_puts(" TPA_cap=");
     cz_con_udec(tpa_cap);
     if (policy != CZ_MEM_TPA && info->safe_ok && plan_banks >= 2) {
         cz_con_puts(" Far_cap=");
         cz_con_udec(far_cap);
         cz_con_puts(" (cap ");
-        cz_con_udec(plan_banks);
-        cz_con_puts("x32K=");
-        cz_con_udec((unsigned int)plan_banks * 32U);
-        cz_con_puts("K)\n");
+        put_nx32k(plan_banks);
+        cz_con_puts(")\n");
     } else {
         cz_con_puts(" Far=off\n");
     }
@@ -350,16 +366,15 @@ void cz_far_print_activate(const char *tool, const CzFarInfo *info,
     unsigned char n_first = (unsigned char)(info->app_first + desc_bnks);
     unsigned char n_last =
         (unsigned char)(n_first + (name_bnks ? name_bnks - 1 : 0));
-    cz_con_puts(tool);
-    cz_con_puts(": Activating Far RAM [");
-    put_hex2(d_first);
-    cz_con_puts("h=Desc ");
+    put_tag(tool, "Activating Far RAM [");
+    put_hex2h(d_first);
+    cz_con_puts("=Desc ");
     cz_con_udec((unsigned int)desc_bnks * 32U);
     cz_con_puts("K, ");
-    put_hex2(n_first);
-    cz_con_puts("h..");
-    put_hex2(n_last);
-    cz_con_puts("h=Names ");
+    put_hex2h(n_first);
+    cz_con_puts("..");
+    put_hex2h(n_last);
+    cz_con_puts("=Names ");
     cz_con_udec((unsigned int)name_bnks * 32U);
     cz_con_puts("K] (MD0 untouched)\n");
 }

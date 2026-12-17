@@ -679,22 +679,27 @@ CRC32.COM: tools/crc32_cpm/crc32.asm
 CZVER_HDR   = tools/secz80/src/cz80_ver.h
 SEZOPT_HDRS = tools/secz80/src/cz80_defs.h $(CZVER_HDR)
 SEZP1_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
-	tools/secz80/src/cz80_p1.h $(CZVER_HDR)
-SEZP1_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czp1_io.c \
-	tools/secz80/src/czp1_lex.c tools/secz80/src/czp1_expr.c \
-	tools/secz80/src/czp1_stmt.c tools/secz80/src/czp1_main.c
+	tools/secz80/src/cz80_p1.h $(CZFAR_HDR) $(CZVER_HDR)
+SEZP1_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czp1_io.c tools/secz80/src/czp1_lex.c \
+	tools/secz80/src/czp1_expr.c tools/secz80/src/czp1_stmt.c \
+	tools/secz80/src/czp1_main.c
 SEZCG_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
-	$(CZVER_HDR)
-SEZCG_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czcg_main.c
+	$(CZFAR_HDR) $(CZVER_HDR)
+SEZCG_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czcg_main.c
 
-SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/czopt_main.c
+SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czopt_main.c
 CZOBJ_HDR  = tools/secz80/src/cz80_obj.h $(CZVER_HDR)
 CZFAR_HDR  = tools/secz80/src/cz80_far.h
 CZBIO_SRC  = tools/secz80/src/cz80_bio.c
-SEZCPP_SRCS = $(CZBIO_SRC) tools/secz80/src/czcpp_main.c
+SEZCPP_SRCS = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czcpp_main.c
 SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
 	tools/secz80/src/czas_main.c
-SEZLD_SRCS  = $(CZBIO_SRC) tools/secz80/src/czld_main.c
+SEZLD_SRCS  = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
+	tools/secz80/src/czld_main.c
 SEZAR_SRCS  = $(CZBIO_SRC) tools/secz80/src/czar_main.c
 CZDRV_SRCS = $(CZBIO_SRC) tools/secz80/src/cz80_drv.c
 CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
@@ -725,6 +730,7 @@ secz80:
 		sezopt SEZOPT.COM sezas SEZAS.COM \
 		sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
 		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
+		tools/secz80/lib/SECTRM.OBJ \
 		tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
 
 sec-secz80: secz80
@@ -736,22 +742,22 @@ secz80-dist: secz80 SE.COM plugins
 	python3 tools/secz80/package_dist.py --out dist/secz80 \
 		--image dist/secz80/secz80_cpm.img
 
-sezcpp: $(SEZCPP_SRCS) $(CZOBJ_HDR)
+sezcpp: $(SEZCPP_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling sezcpp (host Linux C89)..."
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
 		-o sezcpp $(SEZCPP_SRCS)
 
-SEZCPP.COM: $(SEZCPP_SRCS) $(CZOBJ_HDR)
+SEZCPP.COM: $(SEZCPP_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling SEZCPP.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZCPP.COM $(SEZCPP_SRCS)
 	python3 check_ccp.py SEZCPP.COM
 
-sezopt: $(SEZOPT_SRCS) $(SEZOPT_HDRS)
+sezopt: $(SEZOPT_SRCS) $(SEZOPT_HDRS) $(CZFAR_HDR)
 	@echo "==> Compiling sezopt (host Linux C89)..."
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
 		-o sezopt $(SEZOPT_SRCS)
 
-SEZOPT.COM: $(SEZOPT_SRCS) $(SEZOPT_HDRS)
+SEZOPT.COM: $(SEZOPT_SRCS) $(SEZOPT_HDRS) $(CZFAR_HDR)
 	@echo "==> Compiling SEZOPT.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZOPT.COM $(SEZOPT_SRCS)
 	python3 check_ccp.py SEZOPT.COM
@@ -766,12 +772,12 @@ SEZAS.COM: $(SEZAS_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZAS.COM $(SEZAS_SRCS)
 	python3 check_ccp.py SEZAS.COM
 
-sezld: $(SEZLD_SRCS) $(CZOBJ_HDR)
+sezld: $(SEZLD_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling sezld (host Linux C89)..."
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
 		-o sezld $(SEZLD_SRCS)
 
-SEZLD.COM: $(SEZLD_SRCS) $(CZOBJ_HDR)
+SEZLD.COM: $(SEZLD_SRCS) $(CZOBJ_HDR) $(CZFAR_HDR)
 	@echo "==> Compiling SEZLD.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZLD.COM $(SEZLD_SRCS)
 	python3 check_ccp.py SEZLD.COM
@@ -800,6 +806,9 @@ tools/secz80/lib/CRT0.OBJ: tools/secz80/lib/crt0.asm sezas
 	./sezas -o $@ $<
 
 tools/secz80/lib/CRT0_PRL.OBJ: tools/secz80/crt/crt0_prl.asm sezas
+	./sezas -o $@ $<
+
+tools/secz80/lib/SECTRM.OBJ: tools/secz80/sec_hal_tramp.asm sezas
 	./sezas -o $@ $<
 
 tools/secz80/lib/%.OBJ: tools/secz80/lib/%.asm sezas
@@ -1186,6 +1195,7 @@ clean:
 		sezld SEZLD.COM SEZLD.map SEZLD_BSS.bin \
 		sezar SEZAR.COM SEZAR.map SEZAR_BSS.bin \
 		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
+		tools/secz80/lib/SECTRM.OBJ \
 		tools/secz80/lib/LIBC.LIB \
 		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
 		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.ir) \

@@ -111,8 +111,7 @@ unsigned int ty_size(unsigned int t) P1_FAST
     if (base == TY_VOID) return 0;
     if (base == TY_LONG || base == TY_FLOAT) return 4;
     if (base == TY_STRUCT) {
-        unsigned int tag = ty_struct_tag(t);
-        return (tag < g_struct_count) ? g_structs[tag].size : 0;
+        return struct_size(ty_struct_tag(t));
     }
     return 2;
 }
@@ -278,7 +277,7 @@ void ir_addr_lval(LVal *lv) P1_FAST
 {
     if (!g_no_emit && lv->loc) lv->loc->lflags |= (LF_INIT | LF_READ);
     if (lv->kind == LV_GLOBAL) {
-        ir_emit_str(IR_ADDR_GLOB, lv->name);
+        ir_emit_str(IR_ADDR_GLOB, sym_name(lv->sym_idx));
     } else if (lv->kind == LV_LOCAL) {
         ir_emit_u16(IR_ADDR_LOC, (unsigned int)lv->offset);
     }
@@ -304,7 +303,7 @@ void ir_load_lval(LVal *lv) P1_FAST
         return;
     }
     if (lv->kind == LV_GLOBAL) {
-        ir_emit_u8_str(IR_LOAD_GLOB, ty, lv->name);
+        ir_emit_u8_str(IR_LOAD_GLOB, ty, sym_name(lv->sym_idx));
     } else if (lv->kind == LV_LOCAL) {
         ir_emit_u8_u16(IR_LOAD_LOC, ty, (unsigned int)lv->offset);
     } else if (lv->kind == LV_INDIRECT) {
@@ -323,7 +322,7 @@ void ir_store_lval(LVal *lv) P1_FAST
         return;
     }
     if (lv->kind == LV_GLOBAL) {
-        ir_emit_u8_str(IR_STORE_GLOB, ty, lv->name);
+        ir_emit_u8_str(IR_STORE_GLOB, ty, sym_name(lv->sym_idx));
     } else if (lv->kind == LV_LOCAL) {
         ir_emit_u8_u16(IR_STORE_LOC, ty, (unsigned int)lv->offset);
     } else if (lv->kind == LV_INDIRECT) {
@@ -660,17 +659,27 @@ static void pf_check_arg(unsigned int vi, unsigned int fcnt, unsigned int at,
     }
 }
 
-static unsigned int parse_call(const char *name, Sym *s)
+static unsigned int parse_call(int sym_idx)
 {
     unsigned int pbytes = 0, arg_idx = 0, fcnt = 0;
-    unsigned int ret_t = s ? s->type : TY_INT;
-    int pf_idx = printf_fmt_arg(name);
-    unsigned char cf = 0;
+    unsigned int ret_t = TY_INT, a1 = 0, a2 = 0;
+    unsigned char np = 0, cf = 0, is_bi = 0;
+    int pf_idx = -1;
 
-    if (s) {
+    if (sym_idx >= 0) {
+        Sym *s = sym_load(sym_idx);
+        const char *cn;
+        ret_t = s->type;
+        a1 = s->aux1;
+        a2 = s->aux2;
+        np = (unsigned char)(s->nparams & NP_MASK);
+        is_bi = (unsigned char)(s->sclass == SC_BUILTIN);
         if (s->fn_flags & FN_FASTCALL) cf |= 0x01;
         if (s->fn_flags & FN_VARARG) cf |= 0x02;
         if ((s->fn_flags & FN_CALLEE) && !(cf & 0x02)) cf |= 0x04;
+        cn = sym_name(sym_idx);
+        pf_idx = printf_fmt_arg(cn);
+        if (pf_idx >= 0 && cn[0] == 'v') cf |= 0x40;
     }
 
     if (ty_is_struct(ret_t)) {
@@ -696,7 +705,7 @@ static unsigned int parse_call(const char *name, Sym *s)
                 s_need_ffmt = 0;
                 fcnt = parse_printf_fmt(s_last_str);
                 if (s_need_ffmt) cf |= 0x08;
-                if (*name != 'v') cf |= 0x10;
+                if (!(cf & 0x40)) cf |= 0x10;
             }
             if (pf_idx >= 0 && ty_is_float(at)) cf |= 0x08;
             if ((cf & 0x10) && (int)arg_idx > pf_idx) {
@@ -707,18 +716,18 @@ static unsigned int parse_call(const char *name, Sym *s)
                 pbytes += push_struct_arg(at);
             } else if ((cf & 0x01) && arg_idx == 0) {
                 /* 1-arg __fastcall passed in HL (16-bit) or DE:HL (32-bit) */
-                if (s->aux2 & 1U) ir_convert_val(TY_FLOAT, at);
-                else if (s->aux1 & 1U) ir_convert_val(TY_LONG, at);
+                if (a2 & 1U) ir_convert_val(TY_FLOAT, at);
+                else if (a1 & 1U) ir_convert_val(TY_LONG, at);
                 else if (ty_is_float(at)) ir_convert_val(TY_INT, at);
             } else {
                 unsigned char is32 = 0;
-                if (s && arg_idx < 16 && (s->aux2 & (1U << arg_idx))) {
+                if (arg_idx < 16 && (a2 & (1U << arg_idx))) {
                     ir_convert_val(TY_FLOAT, at);
                     is32 = 1;
-                } else if (s && arg_idx < 16 && (s->aux1 & (1U << arg_idx))) {
+                } else if (arg_idx < 16 && (a1 & (1U << arg_idx))) {
                     ir_convert_val(TY_LONG, at);
                     is32 = 1;
-                } else if (s && arg_idx < (unsigned int)(s->nparams & NP_MASK)) {
+                } else if (arg_idx < (unsigned int)np) {
                     if (ty_is_float(at)) ir_convert_val(TY_INT, at);
                 } else if (ty_is_32(at)) {
                     is32 = 1;
@@ -736,14 +745,14 @@ static unsigned int parse_call(const char *name, Sym *s)
         arg_idx < (unsigned int)pf_idx + 1 + fcnt) {
         p1_warn_msg("printf too few args");
     }
-    if (s && s->sclass == SC_BUILTIN) ir_builtin_ref(name);
-    if (!g_no_emit) {
+    if (is_bi && sym_idx >= 0) ir_builtin_ref(sym_name(sym_idx));
+    if (!g_no_emit && sym_idx >= 0) {
         unsigned char cfl = (unsigned char)(((cf & 0x02) ? IR_CF_VARARG : 0) |
                             (((cf & 0x04) && pbytes) ? IR_CF_CALLEE : 0) |
                             ((cf & 0x01) ? IR_CF_FASTCALL : 0));
         if (cf & 0x08) ir_emit_op(IR_FLT_FMT);
         ir_u8(IR_CALL);
-        ir_str(name);
+        ir_str(sym_name(sym_idx));
         ir_u16((cf & 0x04) ? 0 : pbytes);
         ir_u8(ty_to_ir(ret_t));
         ir_u8(cfl);
@@ -786,14 +795,14 @@ static void lval_init(LVal *lv) P1_FAST
     unsigned char n = (unsigned char)sizeof(LVal);
     while (n--) *p++ = 0;
     lv->type = TY_INT;
-    lv->name = "";
+    lv->sym_idx = -1;
 }
 
 static void lval_from_local(LVal *lv, LocalSym *ls) P1_CALLEE
 {
     if (ls->sclass == SC_STATIC_LOC) {
         lv->kind = LV_GLOBAL;
-        lv->name = g_syms[ls->offset].name;
+        lv->sym_idx = ls->offset;
     } else {
         lv->kind = LV_LOCAL;
         lv->offset = ls->offset;
@@ -840,8 +849,8 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
 
     if (g_tok == TOK_IDENT) {
         LocalSym *ls;
+        int gsi, ev;
         Sym *gs;
-        int ev;
         unsigned int al = 0, t0 = 0;
 
         cz_b_strcpy(s_prim_name, g_tok_str, MAX_IDENT);
@@ -853,11 +862,12 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
                 lval_from_local(lv, ls);
                 goto do_ind_call;
             }
-            gs = sym_find(s_prim_name);
+            gsi = sym_find_idx(s_prim_name);
+            gs = (gsi >= 0) ? sym_load(gsi) : (Sym *)0;
             if (gs && gs->sclass == SC_GLOBAL &&
                 (gs->type & TY_BASE_MASK) == TY_FUNCPTR) {
                 lv->kind = LV_GLOBAL;
-                lv->name = gs->name;
+                lv->sym_idx = gsi;
                 lv->type = gs->type;
             do_ind_call:
                 ir_load_lval(lv);
@@ -874,12 +884,13 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
                 } else if (g_c99_implicit == 1) {
                     p1_warn_sym("implicit decl", s_prim_name);
                     gs->fn_flags |= FN_DECLARED;
+                    sym_save(gsi);
                 }
             }
-            return parse_call(gs ? gs->name : name_intern(s_prim_name), gs);
+            return parse_call(gsi);
         }
 
-        if (g_cur_fn_name && cz_b_strcmp(s_prim_name, "__func__") == 0) {
+        if (g_cur_fn_name[0] && cz_b_strcmp(s_prim_name, "__func__") == 0) {
             int sid = add_string_lit(g_cur_fn_name);
             ir_emit_u16(IR_STR_ADDR, (unsigned int)sid);
             lv->sizeof_ov = cz_b_strlen(g_cur_fn_name) + 1;
@@ -907,19 +918,21 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
             return ls->type;
         }
 
-        gs = sym_find(s_prim_name);
-        if (!gs) {
+        gsi = sym_find_idx(s_prim_name);
+        if (gsi < 0) {
             if (!g_no_emit) p1_err_sym("undef", s_prim_name);
             ir_c16(0);
             return TY_INT;
         }
+        gs = sym_load(gsi);
         if (gs->sclass == SC_FUNC || gs->sclass == SC_BUILTIN) {
-            if (gs->sclass == SC_BUILTIN) ir_builtin_ref(gs->name);
-            ir_emit_str(IR_FN_ADDR, gs->name);
+            const char *gn = sym_name(gsi);
+            if (gs->sclass == SC_BUILTIN) ir_builtin_ref(gn);
+            ir_emit_str(IR_FN_ADDR, gn);
             return TY_FUNCPTR;
         }
         lv->kind = LV_GLOBAL;
-        lv->name = gs->name;
+        lv->sym_idx = gsi;
         lv->arr_dim2 = gs->aux2;
         if (gs->type & TY_ARRAY) {
             al = gs->aux1;

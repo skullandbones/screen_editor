@@ -8,6 +8,7 @@
 
 #define CZ_NO_OBJ_TYPES
 #include "cz80_obj.h"
+#include "cz80_far.h"
 #include "cz80_ir.h"
 
 #ifdef __SECZ80__
@@ -21,20 +22,25 @@
 #define P1_CALLEE
 #endif
 
-/* Table limits: generous headroom now that codegen lives in SEZCG */
+/* Table limits: compact TPA defaults with automatic Far-RAM spillover */
 #ifdef __CPM__
-#define MAX_IDENT       26
+#define MAX_IDENT       32
 #define MAX_STR_LIT     80
-#define MAX_SYMS        192
+#define MAX_SYMS        4
+#define FAR_MAX_SYMS    1024
 #define MAX_LOCALS      36
-#define MAX_MACROS      28
-#define NAME_POOL_SZ    2496
-#define LNAME_POOL_SZ   320
+#define MAX_MACROS      32
+#define NAME_POOL_SZ    32
+#define LNAME_POOL_SZ   224
 #define MAX_STR_CAT     160
-#define MAX_STRUCTS     16
-#define MAX_FIELDS      48
-#define MAX_ENUMS       8
-#define MAX_TYPEDEFS    14
+#define MAX_STRUCTS     2
+#define FAR_MAX_STRUCTS 64
+#define MAX_FIELDS      2
+#define FAR_MAX_FIELDS  512
+#define MAX_ENUMS       2
+#define FAR_MAX_ENUMS   256
+#define MAX_TYPEDEFS    2
+#define FAR_MAX_TYPEDEFS 128
 #define MAX_GOTOS       4
 #define MAX_CASES       66
 #define MAX_PARAMS      12
@@ -44,16 +50,21 @@
 #else
 #define MAX_IDENT       40
 #define MAX_STR_LIT     256
-#define MAX_SYMS        1024
+#define MAX_SYMS        64
+#define FAR_MAX_SYMS    1024
 #define MAX_LOCALS      128
 #define MAX_MACROS      128
-#define NAME_POOL_SZ    32768
+#define NAME_POOL_SZ    1024
 #define LNAME_POOL_SZ   4096
 #define MAX_STR_CAT     1024
-#define MAX_STRUCTS     64
-#define MAX_FIELDS      512
-#define MAX_ENUMS       256
-#define MAX_TYPEDEFS    128
+#define MAX_STRUCTS     16
+#define FAR_MAX_STRUCTS 64
+#define MAX_FIELDS      16
+#define FAR_MAX_FIELDS  512
+#define MAX_ENUMS       8
+#define FAR_MAX_ENUMS   256
+#define MAX_TYPEDEFS    8
+#define FAR_MAX_TYPEDEFS 128
 #define MAX_GOTOS       32
 #define MAX_CASES       128
 #define MAX_PARAMS      16
@@ -246,51 +257,56 @@ typedef struct {
     unsigned char bit_off;
     unsigned char bit_width;
     LocalSym     *loc;
-    const char   *name;
+    int           sym_idx;
 } LVal;
 
-/* Global/function symbol entry (11B on Z80; aux1/aux2 shared by SC) */
+/* Global/function symbol entry (binary-identical in TPA & Far RAM) */
 typedef struct {
-    const char   *name;
-    unsigned int  type;
-    unsigned char sclass;
-    unsigned char nparams;
-    unsigned char fn_flags;
-    unsigned int  aux1;      /* p_long_mask (FUNC) or arr_len (GLOBAL) */
-    unsigned int  aux2;      /* p_flt_mask  (FUNC) or arr_dim2 (GLOBAL) */
+    unsigned short name_off;
+    unsigned short type;
+    unsigned char  sclass;
+    unsigned char  nparams;
+    unsigned char  fn_flags;
+    unsigned char  nlen;
+    unsigned short aux1;     /* p_long_mask (FUNC) or arr_len (GLOBAL) */
+    unsigned short aux2;     /* p_flt_mask  (FUNC) or arr_dim2 (GLOBAL) */
+    unsigned short next_h;   /* hash bucket chain (0xFFFF = end) */
 } Sym;
 
-/* Struct / union field entry */
+/* Struct / union field entry (binary-identical in TPA & Far RAM) */
 typedef struct {
-    const char   *name;
-    unsigned int  type;
-    unsigned int  offset;
-    unsigned int  arr_len;
-    unsigned int  arr_dim2;
-    unsigned char bit_off;
-    unsigned char bit_width;
-    unsigned char owner;
+    unsigned short name_off;
+    unsigned short type;
+    unsigned short offset;
+    unsigned short arr_len;
+    unsigned short arr_dim2;
+    unsigned short next_fld;
+    unsigned char  bit_off;
+    unsigned char  bit_width;
+    unsigned char  nlen;
 } FieldDef;
 
-/* Struct / union definition */
+/* Struct / union definition (binary-identical in TPA & Far RAM) */
 typedef struct {
-    const char   *name;
-    unsigned int  size;
-    unsigned char is_union;
+    unsigned short name_off;
+    unsigned short size;
+    unsigned short fhead;
+    unsigned char  is_union;
+    unsigned char  nlen;
 } StructDef;
 
-/* Enum constant entry */
+/* Enum constant entry (binary-identical in TPA & Far RAM) */
 typedef struct {
-    const char   *name;
-    int           val;
+    unsigned short name_off;
+    short          val;
 } EnumVal;
 
-/* Typedef alias entry (supports nested ptr/array/fnptr declarators) */
+/* Typedef alias entry (binary-identical in TPA & Far RAM) */
 typedef struct {
-    const char   *name;
-    unsigned int  type;
-    unsigned int  arr_len;
-    unsigned int  arr_dim2;
+    unsigned short name_off;
+    unsigned short type;
+    unsigned short arr_len;
+    unsigned short arr_dim2;
 } TypedefEnt;
 #endif /* P1_NEED_PARSE */
 
@@ -303,11 +319,11 @@ typedef struct {
 #endif
 
 #ifdef P1_NEED_LEX
-/* Macro entry */
+/* Macro entry (strings stored in Far-capable name pool) */
 typedef struct {
-    const char   *name;
-    const char   *val;
-    unsigned char active;
+    unsigned short name_off;
+    unsigned short val_off;
+    unsigned char  active;
 } Macro;
 #endif
 
@@ -334,28 +350,26 @@ extern unsigned char g_warn_all;
 extern unsigned char g_debug_info;
 extern unsigned char g_decl_banked;
 extern unsigned char g_no_emit;
-extern const char   *g_cur_fn_name;
+extern char          g_cur_fn_name[MAX_IDENT];
 extern unsigned int  g_tok_line;
 extern char          g_cur_file[CUR_FILE_MAX];
 
 #ifdef P1_NEED_PARSE
-extern Sym           g_syms[MAX_SYMS];
-extern unsigned int  g_sym_count;
+extern CzFarInfo     g_p1_far;
+extern unsigned char g_p1_mem_policy;
+extern unsigned char g_p1_far_active;
+extern unsigned int  g_tbl_cnt[5];
+#define g_sym_count     g_tbl_cnt[0]
+#define g_field_count   g_tbl_cnt[1]
+#define g_typedef_count g_tbl_cnt[2]
+#define g_enum_count    g_tbl_cnt[3]
+#define g_struct_count  g_tbl_cnt[4]
 extern LocalSym      g_locals[MAX_LOCALS];
 extern unsigned int  g_local_count;
 extern int           g_local_bytes;
 extern unsigned int  g_cur_ret_type;
 extern unsigned int  g_cur_ret_lbl;
 extern unsigned char g_cur_fn_flags;
-
-extern StructDef     g_structs[MAX_STRUCTS];
-extern unsigned int  g_struct_count;
-extern FieldDef      g_fields[MAX_FIELDS];
-extern unsigned int  g_field_count;
-extern EnumVal       g_enums[MAX_ENUMS];
-extern unsigned int  g_enum_count;
-extern TypedefEnt    g_typedefs[MAX_TYPEDEFS];
-extern unsigned int  g_typedef_count;
 #endif
 
 extern unsigned char g_tok;
@@ -379,6 +393,7 @@ void p1_open_diag(const char *path);
 void p1_close_diag(void);
 void p1_info(const char *msg) P1_FAST;
 void p1_abort_submit(void);
+void cz_con_udec(unsigned int v) CZ_FAST;
 #endif
 void p1_err_msg(const char *msg) P1_FAST;
 #if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
@@ -454,7 +469,8 @@ void          lex_unget(unsigned char tok, const char *str, long val);
 int           lex_expect(unsigned int tok) P1_FAST;
 int           lex_match(unsigned int tok) P1_FAST;
 
-const char *name_intern(const char *s) P1_FAST;
+unsigned short p1_str_add(const char *s) P1_FAST;
+const char    *p1_str_get(unsigned short off) P1_FAST;
 #ifdef P1_NEED_PARSE
 /* Type & string pool helpers (czp1_expr.c / czp1_stmt.c) */
 unsigned int ty_ptr_to(unsigned int t) P1_FAST;
@@ -486,9 +502,13 @@ int          add_string_lit(const char *s) P1_FAST;
 #endif
 
 /* Symbol & aggregate helpers (czp1_stmt.c) */
-Sym        *sym_find(const char *name) P1_FAST;
-Sym        *sym_add(const char *name, unsigned int type, unsigned char sc)
+int         sym_find_idx(const char *name) P1_FAST;
+int         sym_add_idx(const char *name, unsigned int type, unsigned char sc)
             P1_CALLEE;
+Sym        *sym_load(int idx) P1_FAST;
+void        sym_save(int idx) P1_FAST;
+const char *sym_name(int idx) P1_FAST;
+unsigned int struct_size(unsigned int tag) P1_FAST;
 LocalSym   *local_find(const char *name) P1_FAST;
 LocalSym   *local_add(const char *name, unsigned int type, unsigned char sc,
                       int off, unsigned int arr_len, unsigned int arr_dim2)
@@ -499,7 +519,9 @@ FieldDef   *field_find(unsigned int tag, const char *name);
 unsigned int parse_struct_or_union(int is_union) P1_FAST;
 void        parse_enum_spec(void);
 #ifdef P1_NEED_MAIN
+char       *p1_cmd_buf(void);
 void        name_pool_reset(void);
+int         p1_far_activate(void);
 void        register_builtins(void);
 void        parse_translation_unit(void);
 void        emit_ir_footer(void);

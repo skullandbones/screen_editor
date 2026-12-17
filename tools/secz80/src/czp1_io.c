@@ -150,7 +150,7 @@ int p1_push_include(const char *name)
     unsigned int n;
 
     if (s_in_sp >= MAX_INC_DEPTH) {
-        p1_err_msg("include nesting too deep");
+        p1_err_msg("inc depth");
         return 0;
     }
     s_in[s_in_sp].line_no = g_cur_line;
@@ -175,7 +175,7 @@ int p1_push_include(const char *name)
         }
     }
     s_in_sp--;
-    p1_err_sym("cannot open include", name);
+    p1_err_sym("bad inc", name);
     return 0;
 }
 
@@ -259,7 +259,7 @@ int p1_push_include(const char *name)
     FILE *fp;
 
     if (s_in_sp >= MAX_INC_DEPTH) {
-        p1_err_msg("include nesting too deep");
+        p1_err_msg("inc depth");
         return 0;
     }
     fp = fopen(name, "rb");
@@ -348,18 +348,18 @@ int p1_open_ir(const char *path, unsigned int flags)
         return 1;
     }
     if (!czf_open_w(&s_ir_out, path)) return 0;
-    czf_putc(&s_ir_out, IR_MAGIC0);
-    czf_putc(&s_ir_out, IR_MAGIC1);
-    czf_putc(&s_ir_out, IR_MAGIC2);
-    czf_putc(&s_ir_out, IR_MAGIC3);
-    czf_write_u16(&s_ir_out, flags);
+    ir_raw_u8(IR_MAGIC0);
+    ir_raw_u8(IR_MAGIC1);
+    ir_raw_u8(IR_MAGIC2);
+    ir_raw_u8(IR_MAGIC3);
+    ir_raw_u16(flags);
     return !s_ir_out.err;
 }
 
 int p1_close_ir(void)
 {
     if (g_syntax_only) return 1;
-    czf_putc(&s_ir_out, IR_EOF);
+    ir_raw_u8(IR_EOF);
     return czf_close(&s_ir_out, 0);
 }
 
@@ -377,7 +377,7 @@ void ir_raw_str(const char *s) P1_FAST
 {
     unsigned int n = cz_b_strlen(s);
     if (n > 250) n = 250;
-    czf_putc(&s_ir_out, (unsigned char)n);
+    ir_raw_u8((unsigned char)n);
     czf_write(&s_ir_out, (const unsigned char *)s, n);
 }
 
@@ -389,19 +389,19 @@ void ir_raw_bytes(const unsigned char *buf, unsigned int n)
 /* Gated Pass 1 writers (suppressed when g_no_emit != 0 for sizeof(expr)) */
 void ir_u8(unsigned char v) P1_FAST
 {
-    if (!g_no_emit) czf_putc(&s_ir_out, v);
+    if (!g_no_emit) ir_raw_u8(v);
 }
 
 void ir_u16(unsigned int v) P1_FAST
 {
-    if (!g_no_emit) czf_write_u16(&s_ir_out, v);
+    if (!g_no_emit) ir_raw_u16(v);
 }
 
 void ir_u32(unsigned long v)
 {
     if (g_no_emit) return;
-    czf_write_u16(&s_ir_out, (unsigned int)(v & 0xFFFFUL));
-    czf_write_u16(&s_ir_out, (unsigned int)((v >> 16) & 0xFFFFUL));
+    ir_raw_u16((unsigned int)(v & 0xFFFFUL));
+    ir_raw_u16((unsigned int)((v >> 16) & 0xFFFFUL));
 }
 
 void ir_str(const char *s) P1_FAST
@@ -438,37 +438,37 @@ void ir_binop(unsigned int bop_ty) P1_FAST
 void ir_e8(unsigned char op, unsigned char a) P1_CALLEE
 {
     if (g_no_emit) return;
-    czf_putc(&s_ir_out, op);
-    czf_putc(&s_ir_out, a);
+    ir_raw_u8(op);
+    ir_raw_u8(a);
 }
 
 void ir_e16(unsigned char op, unsigned int a) P1_CALLEE
 {
     if (g_no_emit) return;
-    czf_putc(&s_ir_out, op);
-    czf_write_u16(&s_ir_out, a);
+    ir_raw_u8(op);
+    ir_raw_u16(a);
 }
 
 void ir_e88(unsigned char op, unsigned char a, unsigned char b) P1_CALLEE
 {
     if (g_no_emit) return;
-    czf_putc(&s_ir_out, op);
-    czf_putc(&s_ir_out, a);
-    czf_putc(&s_ir_out, b);
+    ir_raw_u8(op);
+    ir_raw_u8(a);
+    ir_raw_u8(b);
 }
 
 void ir_e816(unsigned char op, unsigned char a, unsigned int b) P1_CALLEE
 {
     if (g_no_emit) return;
-    czf_putc(&s_ir_out, op);
-    czf_putc(&s_ir_out, a);
-    czf_write_u16(&s_ir_out, b);
+    ir_raw_u8(op);
+    ir_raw_u8(a);
+    ir_raw_u16(b);
 }
 
 void ir_estr(unsigned char op, const char *s) P1_CALLEE
 {
     if (g_no_emit) return;
-    czf_putc(&s_ir_out, op);
+    ir_raw_u8(op);
     ir_raw_str(s);
 }
 
