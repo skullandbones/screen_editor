@@ -36,6 +36,7 @@ sezopt
 sezas
 sezld
 sezar
+sezprl
 sezcc
 ports/java/build/
 *.class
