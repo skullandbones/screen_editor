@@ -660,6 +660,26 @@ Example I: Cloning & Natively Building SEC.COM (ANSI C) on SC131 / RC2014
   Note: Offline non-GIT.COM transfers (XMODEM / SD card) can use either
   HAL_CON.C..HAL_STOR.C or HAL_CPM_.C..HAL_CP_3.C with BUILDSEC.SUB.
 
+Example J: Cloning & Natively Building SE.COM Plugins on SC131 / RC2014
+  1. Clone the plugins/ tree with --MAX-KB 0 (allows >64 KiB .asm files)
+     and --FULL (preserves commit history for exact PLGVER.CFG stamps):
+       J>GIT CLONE SEPLG --SUBDIR plugins --MAX-KB 0 --FULL
+       Repo URL: <repository URL>
+     -> Syncs all 22 Z80 assembly plugin sources, PLGCFG.CFG, BLDPLG*.SUB,
+        FILES.GIT, CPNET_CR.INC, ver_gen/*.inc, and PLGVER.CFG.
+  2. Ensure SEZAS.COM and SEZPRL.COM are installed on the build drive
+     (or A:). Build any single plugin by name:
+       J>SUBMIT BLDPLG ROT13
+     -> Assembles T100.BIN (0100H) and T200.BIN (0200H) with SEZAS -P and
+        packages ROT13.PRL via SEZPRL -C PLGCFG.CFG (100% SHA-256 match).
+  3. Or batch-build all 22 official Z80 assembly plugins in two scripts:
+       J>SUBMIT BLDPLG1
+       J>SUBMIT BLDPLG2
+  Note: Offline non-GIT.COM users (XMODEM / SD card) copy <NAME>.ASM,
+  PLGCFG.CFG, PLGDEF.CFG, PLGVER.INC, PLGVR.INC, PLGDAT.INC, BLDPLG*.SUB
+  (plus CPNET_CR.INC for GIT/TERM) and run SUBMIT BLDPLG <NAME>. FATFS.PRL
+  remains host-built via z88dk; custom C plugins use SECZ80 -MPRL/-MOVL.
+
 
 8. TROUBLESHOOTING
 --------------------------------------------------------------------------------

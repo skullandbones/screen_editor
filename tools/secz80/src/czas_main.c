@@ -9,9 +9,9 @@
 #include "cz80_ver.h"
 
 #ifdef __CPM__
-#define AS_TPA_SYMS     64
+#define AS_TPA_SYMS     40
 #define AS_HASH_SZ      256
-#define AS_CACHE_SZ     32
+#define AS_CACHE_SZ     16
 #define AS_SD_MAX       32
 #define AS_SD_POOL      256
 #else
@@ -31,7 +31,7 @@
 #define AS_IF_MAX       8
 #define AS_IF_HIST_SZ   64
 #define AS_MAX_DEFS     8
-#define AS_DEQU_MAX     48
+#define AS_DEQU_MAX     108
 #define AS_DEQU_LEN     40
 
 #ifdef __CPM__
@@ -174,6 +174,8 @@ static unsigned int  s_rel_cnt = 0;
 static unsigned int  s_pc[4];
 static unsigned char s_cur_sec = CZ_SEC_CODE;
 static unsigned int  s_org = 0;
+static unsigned char s_org_override = 0;
+static unsigned int  s_cli_org = 0;
 static unsigned char s_flat_bin = 0;
 static unsigned int  s_obj_flags = CZ_FLG_REL;
 static unsigned char s_pass = 1;
@@ -1355,14 +1357,34 @@ static void assemble_ld(Operand *d, Operand *s)
             emit_b(0xED); emit_b(d->reg ? 0x4F : 0x47); return;
         }
     }
-    /* z88dk-z80asm synthetic LD (DE),r and LD r,(DE) via EX DE,HL */
-    if (d->kind == OP_INDDE && s->kind == OP_REG8) {
-        emit_b(0xEB); emit_b((unsigned char)(0x70 | s->reg)); emit_b(0xEB);
-        return;
+    /* z88dk-z80asm synthetic LD (DE),r / LD r,(DE) / LD (DE),n via EX DE,HL */
+    {
+        static const unsigned char de_sw[8] = { 0, 1, 4, 5, 2, 3, 6, 7 };
+        if (d->kind == OP_INDDE && s->kind == OP_REG8) {
+            emit_b(0xEB); emit_b((unsigned char)(0x70 | de_sw[s->reg]));
+            emit_b(0xEB);
+            return;
+        }
+        if (d->kind == OP_INDDE && s->kind == OP_IMM) {
+            emit_b(0xEB); emit_b(0x36);
+            emit_b((unsigned char)(s->ev.val & 0xFF));
+            emit_b(0xEB);
+            return;
+        }
+        if (d->kind == OP_REG8 && s->kind == OP_INDDE) {
+            emit_b(0xEB);
+            emit_b((unsigned char)(0x46 | (de_sw[d->reg] << 3)));
+            emit_b(0xEB);
+            return;
+        }
     }
-    if (d->kind == OP_REG8 && s->kind == OP_INDDE) {
-        emit_b(0xEB); emit_b((unsigned char)(0x46 | (d->reg << 3)));
-        emit_b(0xEB);
+    /* z88dk-z80asm synthetic 16-bit LD rr,rr' (BC/DE/HL) */
+    if (d->kind == OP_REG16 && s->kind == OP_REG16 &&
+        !d->pfx && !s->pfx && d->reg <= 2 && s->reg <= 2) {
+        unsigned char dh = (unsigned char)(d->reg * 2);
+        unsigned char sh = (unsigned char)(s->reg * 2);
+        emit_b((unsigned char)(0x40 | (dh << 3) | sh));
+        emit_b((unsigned char)(0x40 | ((dh + 1) << 3) | (sh + 1)));
         return;
     }
     /* 16-bit immediate / memory / SP */
@@ -1411,13 +1433,13 @@ static void assemble_insn(const char *mnem, const char *ops)
         static const char * const ed0n[] = {
             "NEG", "RETN", "RETI", "LDI", "CPI", "INI", "OUTI",
             "LDD", "CPD", "IND", "OUTD", "LDIR", "CPIR", "INIR",
-            "OTIR", "LDDR", "CPDR", "INDR", "OTDR",
+            "OTIR", "LDDR", "CPDR", "INDR", "OTDR", "RRD", "RLD",
             "OTIM", "OTDM", "OTIMR", "OTDMR", "SLP", 0
         };
         static const unsigned char ed0c[] = {
             0x44, 0x45, 0x4D, 0xA0, 0xA1, 0xA2, 0xA3,
             0xA8, 0xA9, 0xAA, 0xAB, 0xB0, 0xB1, 0xB2,
-            0xB3, 0xB8, 0xB9, 0xBA, 0xBB,
+            0xB3, 0xB8, 0xB9, 0xBA, 0xBB, 0x67, 0x6F,
             0x83, 0x8B, 0x93, 0x9B, 0x76
         };
         unsigned int i;
@@ -1431,7 +1453,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         }
         for (i = 0; ed0n[i]; i++) {
             if (ed0n[i][0] == c0 && cz_b_stricmp(mnem, ed0n[i]) == 0) {
-                if (i >= 19) s_obj_flags |= CZ_FLG_Z180;
+                if (i >= 21) s_obj_flags |= CZ_FLG_Z180;
                 emit_b(0xED); emit_b(ed0c[i]); return;
             }
         }
@@ -1676,6 +1698,7 @@ static void parse_db_list(const char *p)
         if (*p == '"') {
             p++;
             while (*p && *p != '"') {
+                if (*p == '\\' && (p[1] == '"' || p[1] == '\\')) p++;
                 emit_b((unsigned char)*p++);
             }
             if (*p == '"') p++;
@@ -1846,6 +1869,17 @@ static const char *cpm_hal_alias(const char *base)
     if (cz_b_stricmp(base, "hal_cpm_memory.asm") == 0) return "HAL_MEM.ASM";
     if (cz_b_stricmp(base, "hal_cpm_storage.asm") == 0) return "HAL_STOR.ASM";
     if (cz_b_stricmp(base, "hal_cpm_console.asm") == 0) return "HAL_CON.ASM";
+    if (cz_b_stricmp(base, "cpnet_crypto.inc") == 0) return "CPNET_CR.INC";
+    return 0;
+}
+
+static const char *plg_ver_fallback(const char *b)
+{
+    unsigned int n = cz_b_strlen(b);
+    if (n <= 4 || cz_b_stricmp(b + n - 4, ".inc") != 0) return 0;
+    if (n > 8 && cz_b_stricmp(b + n - 8, "_raw.inc") == 0) return "PLGVR.INC";
+    if (b[3] == '_' && (b[0] == 'v' || b[0] == 'V')) return "PLGVER.INC";
+    if (b[4] == '_' && (b[0] == 'd' || b[0] == 'D')) return "PLGDAT.INC";
     return 0;
 }
 #endif
@@ -1882,11 +1916,12 @@ static void push_include(const char *arg)
     {
         char mapped[24];
         const char *alias;
-        if (lookup_files_git(inc_p, mapped, sizeof(mapped))) {
+        cz_b_basename(inc_p, base, sizeof(base));
+        if (lookup_files_git(inc_p, mapped, sizeof(mapped)) ||
+            lookup_files_git(base, mapped, sizeof(mapped))) {
             cat_path(cand, s_base_dir, mapped, sizeof(cand));
             ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
         }
-        cz_b_basename(inc_p, base, sizeof(base));
         if (!ok) {
             alias = cpm_hal_alias(base);
             if (alias) {
@@ -1905,6 +1940,13 @@ static void push_include(const char *arg)
         if (!ok && cz_b_stricmp(base, "se_version.inc") == 0) {
             cat_path(cand, s_base_dir, "SE_VER.INC", sizeof(cand));
             ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+        }
+        if (!ok) {
+            alias = plg_ver_fallback(base);
+            if (alias) {
+                cat_path(cand, s_base_dir, alias, sizeof(cand));
+                ok = czf_open_r(inc_slot(s_inc_sp + 1), cand);
+            }
         }
     }
 #else
@@ -1950,11 +1992,20 @@ static void process_line(char *line)
     unsigned int n;
     int in_str = 0;
 
-    /* Strip comments outside quotes */
+    /* Strip comments outside quotes (preserve EX AF,AF' and \" escapes) */
     for (p = line; *p; p++) {
-        if (*p == '"' || *p == '\'') {
-            if (!in_str) in_str = *p;
-            else if (in_str == *p) in_str = 0;
+        if (in_str && *p == '\\' && p[1]) {
+            p++;
+        } else if (*p == '"' || *p == '\'') {
+            if (!in_str) {
+                if (!(*p == '\'' && p >= line + 2 &&
+                      cz_b_toupper(p[-2]) == 'A' &&
+                      cz_b_toupper(p[-1]) == 'F')) {
+                    in_str = *p;
+                }
+            } else if (in_str == *p) {
+                in_str = 0;
+            }
         } else if (!in_str && *p == ';') {
             *p = 0;
             break;
@@ -2048,7 +2099,6 @@ static void process_line(char *line)
                 for (n = 0; n < ln; n++) lname[n] = p[n];
                 lname[ln] = 0;
                 idx = sym_add(lname);
-                sym_set_def(idx, CZ_SEC_ABS, (unsigned int)(ev.val & 0xFFFF));
                 if (s_pass == 1 && s_equ_unres) {
                     if (s_dequ_cnt < AS_DEQU_MAX) {
                         s_llbl_u.dequ.idx[s_dequ_cnt] = idx;
@@ -2058,6 +2108,9 @@ static void process_line(char *line)
                     } else {
                         s_equ_ovf = 1;
                     }
+                } else {
+                    sym_set_def(idx, CZ_SEC_ABS,
+                                (unsigned int)(ev.val & 0xFFFF));
                 }
                 return;
             }
@@ -2313,7 +2366,8 @@ static void process_line(char *line)
         s_need_val = 1;
         eval_expr(&ep, &ev);
         s_need_val = 0;
-        s_org = (unsigned int)(ev.val & 0xFFFF);
+        s_org = (s_org_override && s_pc[s_cur_sec] == 0)
+                ? s_cli_org : (unsigned int)(ev.val & 0xFFFF);
         return;
     }
     if (c0 == 'E' && cz_b_stricmp(tok, "END") == 0) {
@@ -2465,6 +2519,16 @@ static int write_output(const char *out_path)
         return 0;
     }
     if (s_flat_bin) {
+        if (s_flat_bin == 2) {
+            unsigned int tot = s_pc[CZ_SEC_CODE] + s_pc[CZ_SEC_DATA];
+            unsigned char ph[8];
+            ph[0] = 'Z'; ph[1] = 'P'; ph[2] = 'R'; ph[3] = 'L';
+            ph[4] = (unsigned char)(tot & 0xFF);
+            ph[5] = (unsigned char)((tot >> 8) & 0xFF);
+            ph[6] = (unsigned char)(~ph[4]);
+            ph[7] = (unsigned char)(~ph[5]);
+            czf_write(&f, ph, 8);
+        }
 #ifdef __CPM__
         stream_copy(&f, "$ASCOD.$$$", s_pc[CZ_SEC_CODE]);
         stream_copy(&f, "$ASDAT.$$$", s_pc[CZ_SEC_DATA]);
@@ -2620,7 +2684,8 @@ static int run_sezas(int argc, char **argv)
     int i, rc = 1;
 
     s_sym_cnt = 0; s_rel_cnt = 0; s_err_cnt = 0;
-    s_flat_bin = 0; s_org = 0; s_obj_flags = CZ_FLG_REL;
+    s_flat_bin = 0; s_org = 0; s_org_override = 0; s_cli_org = 0;
+    s_obj_flags = CZ_FLG_REL;
     s_sd_cnt = 0; s_sd_used = 0; s_sd_far = 0; s_cap_sid = -1; s_skip_dup = 0;
     s_anc_code = -1; s_anc_data = -1; s_anc_seq = 0;
     s_mem_policy = CZ_MEM_AUTO;
@@ -2658,7 +2723,14 @@ static int run_sezas(int argc, char **argv)
                 return 0;
             }
             if (cz_b_stricmp(a, "-b") == 0) s_flat_bin = 1;
-            else if (cz_b_stricmp(a, "-mauto") == 0) {
+            else if (cz_b_stricmp(a, "-p") == 0) s_flat_bin = 2;
+            else if (cz_b_stricmp(a, "-org") == 0 && i + 1 < argc) {
+                const char *ep = argv[++i];
+                ExprVal ev;
+                eval_expr(&ep, &ev);
+                s_cli_org = (unsigned int)(ev.val & 0xFFFF);
+                s_org_override = 1;
+            } else if (cz_b_stricmp(a, "-mauto") == 0) {
                 s_mem_policy = CZ_MEM_AUTO;
             } else if (cz_b_stricmp(a, "-mfar") == 0) {
                 s_mem_policy = CZ_MEM_FAR;
@@ -2737,7 +2809,7 @@ static int run_sezas(int argc, char **argv)
             unsigned int rp, dk;
             s_pass = 3;
             s_need_val = 1;
-            for (rp = 0; rp < 2; rp++) {
+            for (rp = 0; rp < 3; rp++) {
                 for (dk = 0; dk < s_dequ_cnt; dk++) {
                     const char *ep = s_llbl_u.dequ.expr[dk];
                     ExprVal ev;

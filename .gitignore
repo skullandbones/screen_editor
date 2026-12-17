@@ -36,6 +36,7 @@ sezopt
 sezas
 sezld
 sezar
+sezprl
 sezcc
 ports/java/build/
 *.class
@@ -67,6 +68,8 @@ plugins/ver_gen/
 *.idx
 *.CFG
 !src/SECLNK.CFG
+!plugins/PLGCFG.CFG
+!plugins/PLGDEF.CFG
 *.bmp
 
 

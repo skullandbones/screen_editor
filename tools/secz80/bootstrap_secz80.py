@@ -2,13 +2,13 @@
 """
 tools/secz80/bootstrap_secz80.py - 3-Stage Self-Hosting Bootstrap for SECZ80
 
-Executes and verifies a full 3-stage self-hosting bootstrap of all 8 SECZ80
+Executes and verifies a full 3-stage self-hosting bootstrap of all 9 SECZ80
 CP/M-80 toolchain binaries on the RomWBW RC2014 Z80 emulator:
-  - Stage 1: Host Linux SECZ80 cross-compiles all 8 CP/M .COM binaries.
-  - Stage 2: Stage 1 .COM binaries compile & link all 8 tools natively on CP/M.
-  - Stage 3: Stage 2 .COM binaries compile & link all 8 tools natively on CP/M.
+  - Stage 1: Host Linux SECZ80 cross-compiles all 9 CP/M .COM binaries.
+  - Stage 2: Stage 1 .COM binaries compile & link all 9 tools natively on CP/M.
+  - Stage 3: Stage 2 .COM binaries compile & link all 9 tools natively on CP/M.
   - Asserts CCP headroom (BSS_END <= 0xCF00) on all Stage 1/2/3 binaries and
-    100% SHA-256 byte-for-byte identity (Stage 2 == Stage 3) across all 8 tools.
+    100% SHA-256 byte-for-byte identity (Stage 2 == Stage 3) across all 9 tools.
 """
 
 import concurrent.futures
@@ -45,6 +45,7 @@ SOURCES = [
     ("czp1_io.c",    "CZP1IO"),
     ("cz80_drv.c",   "CZDRV"),
     ("czar_main.c",  "CZAR"),
+    ("czprl_main.c", "CZPRL"),
     ("cz80_bio.c",   "CZBIO"),
     ("cz80_far.c",   "CZFAR"),
     ("cz80_io.c",    "CZIO"),
@@ -61,9 +62,10 @@ HEADERS = [
     ("tools/secz80/include/cpm.h",   "CPM.H"),
 ]
 
-# 8 self-hosted CP/M tools: (canonical name, short tag, list of source stems)
+# 9 self-hosted CP/M tools: (canonical name, short tag, list of source stems)
 TOOLS = [
     ("SEZAR.COM",  "AR",  ["CZBIO", "CZAR"]),
+    ("SEZPRL.COM", "PRL", ["CZBIO", "CZPRL"]),
     ("SECZ80.COM", "DRV", ["CZBIO", "CZDRV"]),
     ("SEZCPP.COM", "CPP", ["CZBIO", "CZFAR", "CZCPP"]),
     ("SEZAS.COM",  "AS",  ["CZBIO", "CZFAR", "CZAS"]),
@@ -270,7 +272,7 @@ def run_cpm_cmd(master, cmd, expect_ok=None, timeout=180.0):
 
 
 def build_stage1_host(stage1_dir, verbose=True):
-    """Cross-compile all 8 Stage 1 .COM binaries with host SECZ80."""
+    """Cross-compile all 9 Stage 1 .COM binaries with host SECZ80."""
     src_dir = os.path.join(REPO_ROOT, "tools", "secz80", "src")
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     crt0 = os.path.join(REPO_ROOT, "tools", "secz80", "lib", "CRT0.OBJ")
@@ -361,7 +363,7 @@ def _prep_worker_disk(base_img, worker_img, tool_dir, stage_txt_dir,
 def build_stage_native(stage_num, tool_dir, out_dir, img_file,
                        emu_bin, rom_bin, cpmcp_bin, cpmrm_bin,
                        verbose=True, jobs=None):
-    """Compile & link all 8 tools natively on RomWBW CP/M using tool_dir."""
+    """Compile & link all 9 tools natively on RomWBW CP/M using tool_dir."""
     src_dir = os.path.join(REPO_ROOT, "tools", "secz80", "src")
     pfx = f"S{stage_num}"
     if jobs is None:
@@ -500,7 +502,7 @@ def build_stage_native(stage_num, tool_dir, out_dir, img_file,
         if os.path.exists(base_img):
             os.remove(base_img)
 
-    # Audit CCP headroom and compute SHA-256 across all 8 built .COM binaries
+    # Audit CCP headroom and compute SHA-256 across all 9 built .COM binaries
     results = {}
     for com_name, _tag, _stems in TOOLS:
         loc_com = os.path.join(out_dir, com_name)
@@ -578,11 +580,11 @@ def run_bootstrap(verbose=True):
         os.makedirs(s3_dir)
 
         if verbose:
-            print("[*] Stage 1: Cross-compiling 8 CP/M tools on Linux host...",
+            print("[*] Stage 1: Cross-compiling 9 CP/M tools on Linux host...",
                   flush=True)
         s1 = build_stage1_host(s1_dir, verbose=verbose)
         if verbose:
-            print("[+] Stage 1: All 8 tools built and passed CCP audit.",
+            print("[+] Stage 1: All 9 tools built and passed CCP audit.",
                   flush=True)
 
         if verbose:
@@ -593,7 +595,7 @@ def run_bootstrap(verbose=True):
             emu_bin, rom_bin, cpmcp_bin, cpmrm_bin, verbose=verbose
         )
         if verbose:
-            print("[+] Stage 2: All 8 tools built natively and passed CCP.",
+            print("[+] Stage 2: All 9 tools built natively and passed CCP.",
                   flush=True)
 
         if verbose:
@@ -604,7 +606,7 @@ def run_bootstrap(verbose=True):
             emu_bin, rom_bin, cpmcp_bin, cpmrm_bin, verbose=verbose
         )
         if verbose:
-            print("[+] Stage 3: All 8 tools built natively and passed CCP.",
+            print("[+] Stage 3: All 9 tools built natively and passed CCP.",
                   flush=True)
 
         mismatches = []

@@ -701,6 +701,7 @@ SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
 SEZLD_SRCS  = $(CZBIO_SRC) tools/secz80/src/cz80_far.c \
 	tools/secz80/src/czld_main.c
 SEZAR_SRCS  = $(CZBIO_SRC) tools/secz80/src/czar_main.c
+SEZPRL_SRCS = $(CZBIO_SRC) tools/secz80/src/czprl_main.c
 CZDRV_SRCS = $(CZBIO_SRC) tools/secz80/src/cz80_drv.c
 CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
 	-pragma-define:CRT_TRIM_BSS=1 \
@@ -728,7 +729,8 @@ secz80:
 	@python3 tools/secz80/gen_secz80_version.py
 	@$(MAKE) sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
 		sezopt SEZOPT.COM sezas SEZAS.COM \
-		sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
+		sezld SEZLD.COM sezar SEZAR.COM sezprl SEZPRL.COM \
+		sezcc SECZ80.COM \
 		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
 		tools/secz80/lib/SECTRM.OBJ \
 		tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
@@ -791,6 +793,16 @@ SEZAR.COM: $(SEZAR_SRCS) $(CZOBJ_HDR)
 	@echo "==> Compiling SEZAR.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZAR.COM $(SEZAR_SRCS)
 	python3 check_ccp.py SEZAR.COM
+
+sezprl: $(SEZPRL_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezprl (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezprl $(SEZPRL_SRCS)
+
+SEZPRL.COM: $(SEZPRL_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SEZPRL.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZPRL.COM $(SEZPRL_SRCS)
+	python3 check_ccp.py SEZPRL.COM
 
 sezcc: $(CZDRV_SRCS) $(CZOBJ_HDR)
 	@echo "==> Compiling sezcc driver (host Linux C89)..."
@@ -1194,6 +1206,7 @@ clean:
 		sezas SEZAS.COM SEZAS.map SEZAS_BSS.bin \
 		sezld SEZLD.COM SEZLD.map SEZLD_BSS.bin \
 		sezar SEZAR.COM SEZAR.map SEZAR_BSS.bin \
+		sezprl SEZPRL.COM SEZPRL.map SEZPRL_BSS.bin \
 		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
 		tools/secz80/lib/SECTRM.OBJ \
 		tools/secz80/lib/LIBC.LIB \

@@ -4,7 +4,7 @@ tools/secz80/package_dist.py - SECZ80 CP/M-80 Release Bundle Packager
 
 Assembles a self-contained CP/M-80 distribution tree (strict uppercase 8.3
 filenames and native CRLF text files) containing:
-  - All 8 native CP/M toolchain binaries (SECZ80..SEZAR) with CCP audit
+  - All 9 native CP/M toolchain binaries (SECZ80..SEZPRL) with CCP audit
   - CRT0.OBJ, CRT0_PRL.OBJ, LIBC.LIB, LIBFLOAT.LIB
   - All 21 CP/M 8.3 ANSI C89/Z80/SE headers (including SEPLUGIN.H)
   - SE.COM + PLUGIN.PRL, SECZ80.PRL, Z80ASM.PRL, Z80DBG.PRL, CASEFLIP.PRL,
@@ -43,6 +43,7 @@ CPM_TOOLS = (
     "SEZAS.COM",
     "SEZLD.COM",
     "SEZAR.COM",
+    "SEZPRL.COM",
 )
 
 CPM_LIBS = (
@@ -73,7 +74,7 @@ README_TEXT = """\
 
 Contents on this drive:
   Toolchain : SECZ80.COM, SEZCPP.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM,
-              SEZAS.COM, SEZLD.COM, SEZAR.COM
+              SEZAS.COM, SEZLD.COM, SEZAR.COM, SEZPRL.COM
   Libraries : CRT0.OBJ, CRT0_PRL.OBJ, SECTRM.OBJ, LIBC.LIB, LIBFLOAT.LIB
   Headers   : STDIO.H, STDLIB.H, STRING.H, MATH.H, FLOAT32.H, SEPLUGIN.H, ...
   Editor    : SE.COM, PLUGIN.PRL, SECZ80.PRL, Z80ASM.PRL, Z80DBG.PRL,
@@ -323,7 +324,8 @@ def main() -> int:
 
     file_cnt = len(os.listdir(cpm_dir))
     print(f"[+] Packaged {file_cnt} CP/M 8.3 files ({hdr_count} headers, "
-          f"8 tools, 5 plugins, 3 samples) into {cpm_dir}", flush=True)
+          f"{len(CPM_TOOLS)} tools, 5 plugins, 3 samples) into {cpm_dir}",
+          flush=True)
 
     if args.image:
         img_out = os.path.abspath(args.image)

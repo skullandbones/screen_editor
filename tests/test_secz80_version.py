@@ -5,11 +5,11 @@ Verifies:
   1. tools/secz80/gen_secz80_version.py anchor, auto-increment, unrelated-
      commit invariance, dirty +<crc4>, and version-bump reset in an isolated
      temporary git repository.
-  2. All 8 Linux host SECZ80 binaries accept -V, -v, and --version and print
+  2. All 9 Linux host SECZ80 binaries accept -V, -v, and --version and print
      exact '<tool> v<X.Y.Z>[+<crc4>] (<sha>, <YYYY-MM-DD>)'.
-  3. All 8 CP/M SECZ80 .COM binaries embed the exact version string and pass
+  3. All 9 CP/M SECZ80 .COM binaries embed the exact version string and pass
      check_ccp.py CCP headroom validation.
-  4. All 8 CP/M SECZ80 .COM binaries run '-V' (and SECZ80 '--VERSION') live
+  4. All 9 CP/M SECZ80 .COM binaries run '-V' (and SECZ80 '--VERSION') live
      on the RomWBW RC2014 emulator and print matching version output.
 """
 
@@ -31,9 +31,11 @@ import gen_secz80_version as gsv
 
 HOST_TOOLS = (
     "sezcc", "sezcpp", "sezp1", "sezcg", "sezopt", "sezas", "sezld", "sezar",
+    "sezprl",
 )
 CPM_TOOLS = (
     "SECZ80", "SEZCPP", "SEZP1", "SEZCG", "SEZOPT", "SEZAS", "SEZLD", "SEZAR",
+    "SEZPRL",
 )
 
 
@@ -161,7 +163,7 @@ def step_1_isolated_git_lifecycle():
 
 
 def step_2_host_binaries():
-    print("[*] Step 2: Verifying -V, -v, and --version across all 8 Linux "
+    print("[*] Step 2: Verifying -V, -v, and --version across all 9 Linux "
           "host SECZ80 binaries...", flush=True)
     _, _, _, exp_ver = gsv.compute_version(REPO_ROOT)
     for tool in HOST_TOOLS:
@@ -186,14 +188,14 @@ def step_2_host_binaries():
                 )
                 return False
 
-    print(f"[+] Step 2: All 8 host binaries emitted '{exp_ver}' for "
+    print(f"[+] Step 2: All 9 host binaries emitted '{exp_ver}' for "
           "-V, -v, and --version.", flush=True)
     return True
 
 
 def step_3_cpm_binaries_and_ccp():
     print("[*] Step 3: Verifying embedded version string and CCP headroom in "
-          "all 8 CP/M .COM binaries...", flush=True)
+          "all 9 CP/M .COM binaries...", flush=True)
     _, _, _, exp_ver = gsv.compute_version(REPO_ROOT)
     exp_bytes = exp_ver.encode("ascii")
     for name in CPM_TOOLS:
@@ -220,13 +222,13 @@ def step_3_cpm_binaries_and_ccp():
                   flush=True)
             return False
 
-    print(f"[+] Step 3: All 8 CP/M .COM binaries contain '{exp_ver}' and "
+    print(f"[+] Step 3: All 9 CP/M .COM binaries contain '{exp_ver}' and "
           "pass check_ccp.py.", flush=True)
     return True
 
 
 def step_4_live_romwbw_cpm():
-    print("[*] Step 4: Running -V across all 8 SECZ80 .COM tools live on "
+    print("[*] Step 4: Running -V across all 9 SECZ80 .COM tools live on "
           "RomWBW RC2014 emulator...", flush=True)
     emu = _find_tool(["tools", "rc2014_emu", "rc2014"])
     rom = _find_tool(["tools", "romwbw_src", "Binary", "RC2014_std.rom"])
@@ -324,7 +326,7 @@ def step_4_live_romwbw_cpm():
             proc.kill()
         os.close(master)
 
-    print(f"[+] Step 4: All 8 CP/M SECZ80 tools rendered '{exp_ver}' live on "
+    print(f"[+] Step 4: All 9 CP/M SECZ80 tools rendered '{exp_ver}' live on "
           "RomWBW.", flush=True)
     return True
 
