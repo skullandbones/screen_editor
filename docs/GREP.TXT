@@ -1,0 +1,66 @@
+==============================================================================
+  GREP.COM - Standalone CP/M, FAT (U2/U4), and CP/NET Text Search Utility
+==============================================================================
+
+1. OVERVIEW
+-----------
+GREP.COM searches text files on CP/M 2.2/3.0 and RomWBW (SC131 / RC2014):
+  - CP/M local drives (A:..P:) and user areas (0..15), including resident
+    NDOS/SNIOS networked drives.
+  - RomWBW HBIOS FAT12/FAT16/FAT32 SD/CF cards (U0:..U7:, e.g. U2: SD on
+    SC131 and U4: SD / U2: IDE CF on RC2014) with LFN and -r recursion.
+  - Direct clean-room CP/NET 1.2 servers over HBIOS Char Unit (default
+    Unit 1, SIO1:/ASCI1:) with -r subdirectory traversal via cpnet_server.
+  - Interactive case-preserving REPL ('GREP' or 'GREP -I') with Left/Right
+    line editing, 16-entry Up/Down command history, and 22-line pager.
+
+2. USAGE & OPTIONS
+------------------
+  GREP                                 Start interactive grep> REPL
+  GREP -I                              Start interactive grep> REPL
+  GREP [opts] <pattern> [targets...]   Run single-shot batch search
+  GREP -V | --VERSION                  Display GREP.COM version
+  GREP -H | --HELP | /?                Display command summary
+
+  Options:
+    -i              Case-insensitive (auto on CP/M CCP CLI)
+    -S              Force case-sensitive match
+    -F              Fixed-string literal search (disable regex)
+    -n              Prefix matches with 1-based line numbers
+    -v              Invert match (print non-matching lines)
+    -c              Print match count per file
+    -l              Print matching filenames only
+    -r              Recurse subdirectories (FAT U0..U7 & CP/NET)
+    -a              Scan binary files (sanitizing control/NUL bytes)
+    -H / -h         Always / never print filename prefix
+    -q              Quiet mode (print match summary only)
+    -d <LIST>       CP/M drives: A,C | A-D | ALL
+    -u <LIST>       CP/M user areas: 0,1 | 0-15 | ALL
+    -unit <1-7>     HBIOS Char Unit for CP/NET (default 1)
+
+  Regex syntax (unless -F): ^ $ . * + ? [abc] [^a-z] \<char>
+  Binary files (.COM/.PRL/.OVL/.BIN/.OBJ/.LIB or NUL in first 256 B)
+  are skipped automatically unless -a is given.
+
+3. TARGET EXAMPLES
+------------------
+  C>GREP -N CALL *.ASM                  Search current drive/user
+  C>GREP -N -U 0-15 TODO *.TXT          Scan all user areas 0..15
+  C>GREP -D A,C -U ALL ERROR *.LOG      Scan drives A: and C:, all users
+  C>GREP -N VERSION U2:/*.TXT           Scan SD card FAT root (SC131 U2)
+  C>GREP -R -N HBIOS U4:/DOCS/*.MD      Recurse FAT subdirs on Unit 4
+  C>GREP -R -N INIT NET:/               Recurse CP/NET server (Unit 1)
+  C>GREP -UNIT 2 -N TEST NET:*.ASM      Use HBIOS Char Unit 2
+
+4. INTERACTIVE MODE (GREP / GREP -I)
+------------------------------------
+  CP/M CCP uppercases CLI arguments; interactive mode reads BDOS 6 raw
+  input so mixed-case and lowercase patterns match case-sensitively by
+  default (pass -i for case-insensitive searches).
+
+  Line editing : Left/Right, Home/End, BS/Del, Ctrl+A/E/B/F/D/K/U
+  History      : Up/Down (Ctrl+P/N), 'history', '!N', '!!'
+  Abort        : ESC or Ctrl+C cancels active scan or pager
+  REPL commands: drives, fat [0-7], net [1-7], cd <DU>, unit [1-7],
+                 pager [on|off], ver, help, quit / exit / blank Enter
+==============================================================================

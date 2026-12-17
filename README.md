@@ -281,6 +281,20 @@ J>SUBMIT BLDPLG2        ; Batch 2 of 2 (11 plugins)
   4.1.2 & 4.1.3) and [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Examples H, I &
   J).
 
+### Standalone CP/M Text Search Utility (`GREP.COM`)
+
+Build `GREP.COM` (`make grep-com`) for multi-backend text search on CP/M 2.2/3.0
+and RomWBW SC131/RC2014 (`CCP` preserved, `+1,831 B` headroom below `0xD000`):
+
+- **Interactive `grep>` REPL** (`GREP` or `GREP -I`): case-preserving BDOS 6
+  line editor (arrows, Home/End, 16-entry Up/Down history, `!N`/`!!`), 22-line
+  `--More--` pager, and `drives` / `fat` / `net` / `cd` / `unit` helpers.
+- **Unified targets**: CP/M drives and user areas (`-d A,C`, `-u 0-15`,
+  `C0-1:*.TXT`), RomWBW HBIOS FAT12/16/32 SD/CF units (`U2:/*.TXT`,
+  `U4:/DOCS/*.MD` with `-r` recursion and LFN), and direct clean-room CP/NET
+  1.2 (`NET:*.ASM`, `-r NET:/` via HBIOS Char Unit `1..7`).
+- Full CLI and REPL reference: [docs/GREP.TXT](docs/GREP.TXT).
+
 ---
 
 ## Python Environment & Automated Tools

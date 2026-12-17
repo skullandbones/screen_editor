@@ -4,7 +4,7 @@
   "Makefile": {
    "rules": ["REPOSEC-004", "REPOSEC-007"],
    "reason": "Algol 68 launcher exports local se_plugin_bridge.so preload.",
-   "sha256": "5bf11550b1f966abedc8926424de8ffdfef82e222b5c29f653ba758e9af38c59"
+   "sha256": "ec017de75290c223b7207cef0a919f94958c9dde9614b527a569e41f357e3943"
   },
   "ports/a68/src/se_hal.a68": {
    "rules": ["REPOSEC-003"],
