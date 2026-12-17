@@ -229,17 +229,19 @@ When invoking Python build utilities directly outside of `make`, provide
 TOOLS_DIR=/tools python3 plugins/build_plugins.py
 ```
 
-### Native CP/M Build on SC131 / RC2014 (`SEZAS.COM` & `GIT.COM`)
+### Native CP/M Build on SC131 / RC2014 (`SECZ80` & `GIT.COM`)
 
-`SE.COM` can be assembled natively on RomWBW CP/M hardware using `SEZAS.COM`
-(with automatic HBIOS Far-RAM detection and `MD0:` RAM drive protection):
+Both `SE.COM` (Z80 Assembly) and `SEC.COM` (ANSI C) can be built natively on
+RomWBW CP/M hardware using the `SECZ80` toolchain (with automatic HBIOS Far-RAM
+detection and `MD0:` RAM drive protection):
 
 ```text
 J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
 Repo URL: <repository URL>
 J>SEZAS -MMAP
-J>SUBMIT BUILDSE
-J>SENEW
+J>SUBMIT BUILDSE     ; Builds SENEW.COM  (Z80 Assembly, bit-for-bit SE.COM)
+J>SUBMIT BUILDSEC    ; Builds SECNEW.COM (ANSI C, bit-for-bit SEC_CZ80.COM)
+J>SENEW              ; or J>SECNEW
 ```
 
 - Omitting the URL on the command line prompts `Repo URL:` interactively so
@@ -248,12 +250,19 @@ J>SENEW
 - `src/BUILDSE.SUB` runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM`, emitting
   `SENEW.COM` bit-for-bit identical to Linux-built `SE.COM` without
   overwriting an installed `SE.COM`.
-- Offline non-`GIT.COM` transfers (XMODEM / SD card) are supported via
-  `HAL_MEM.ASM`, `HAL_STOR.ASM`, `HAL_CON.ASM`, and tracked `src/SE_VER.INC`.
-- Full instructions and `SEZAS` memory options (`-MAUTO`, `-MFAR`, `-MTPA`,
+- `src/BUILDSEC.SUB` compiles all 17 C modules (`SEZCPP -> SEZP1 -> SEZCG ->
+  SEZOPT -> SEZAS`) and links `SECNEW.COM` via
+  `SEZLD -M -O SECNEW.COM @SECLNK.CFG` (using `CRT0.OBJ`, `SECTRM.OBJ`, and
+  `LIBC.LIB`), achieving 100% SHA-256 bit-for-bit parity with Linux-built
+  `SEC_CZ80.COM` without overwriting an installed `SEC.COM`.
+- Offline non-`GIT.COM` transfers (XMODEM / SD card) are supported for both
+  `BUILDSE.SUB` (`HAL_MEM.ASM`, `HAL_STOR.ASM`, `HAL_CON.ASM`, `SE_VER.INC`)
+  and `BUILDSEC.SUB` (`HAL_CON.C`, `HAL_KBD.C`, `HAL_MEM.C`, `HAL_STOR.C`,
+  `SECLNK.CFG`, `SECTRM.OBJ`).
+- Full instructions and Far-RAM options (`-MAUTO`, `-MFAR`, `-MTPA`,
   `-MBANKS N`, `-MMAP`) are documented in
-  [docs/SECZ80_USER_GUIDE.md](docs/SECZ80_USER_GUIDE.md) (Section 4.1.1) and
-  [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Example H).
+  [docs/SECZ80_USER_GUIDE.md](docs/SECZ80_USER_GUIDE.md) (Sections 4.1.1 &
+  4.1.2) and [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Examples H & I).
 
 ---
 

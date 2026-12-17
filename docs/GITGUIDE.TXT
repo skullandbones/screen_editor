@@ -641,6 +641,25 @@ Example H: Cloning & Natively Building SE.COM on SC131 / RC2014
   Note: Non-GIT.COM users (XMODEM / SD card) can build offline using
   HAL_MEM.ASM, HAL_STOR.ASM, HAL_CON.ASM, and tracked src/SE_VER.INC.
 
+Example I: Cloning & Natively Building SEC.COM (ANSI C) on SC131 / RC2014
+  1. Clone the SE.COM src/ tree (if not already cloned in Example H):
+       J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+       Repo URL: <repository URL>
+     -> Syncs all 17 C sources, 14 headers, BUILDSEC.SUB, SECLNK.CFG,
+        and FILES.GIT.
+  2. Ensure the SECZ80 toolchain (SEZCPP, SEZP1, SEZCG, SEZOPT, SEZAS,
+     SEZLD), standard headers, and libraries (CRT0.OBJ, SECTRM.OBJ,
+     LIBC.LIB) are installed on the build drive (or A:).
+  3. Optionally probe RomWBW HBIOS Far-RAM boundaries before building:
+       J>SEZLD -MMAP
+  4. Compile and link SECNEW.COM natively using Far RAM (MD0: preserved):
+       J>SUBMIT BUILDSEC
+     -> Compiles all 17 C modules and links via SEZLD @SECLNK.CFG.
+     -> Emits SECNEW.COM bit-for-bit identical to Linux SEC_CZ80.COM.
+  5. Test J>SECNEW before replacing an installed SEC.COM.
+  Note: Offline non-GIT.COM transfers (XMODEM / SD card) can use either
+  HAL_CON.C..HAL_STOR.C or HAL_CPM_.C..HAL_CP_3.C with BUILDSEC.SUB.
+
 
 8. TROUBLESHOOTING
 --------------------------------------------------------------------------------
