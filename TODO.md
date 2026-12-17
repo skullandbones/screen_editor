@@ -3759,6 +3759,47 @@ have been resolved and archived.
       Verified across `30/30` 4-hour chaos soak cycles (`80x24` and `120x40`)
       on physical RC2014 hardware.
 
+  - [x] **Bug 2.1.179: `SE.COM` `v1.5.1` Displays `[?25l` Screen Corruption
+    When Moving Cursor Left to Column 2 After `Ctrl+F` Search (`120x40`)**:
+    - *Hardware / Platform*: `SE.COM` `v1.5.1` (`120x40` geometry).
+    - *Reproduction*: Open `GITGUIDE.TXT` in `SE.COM` `v1.5.1` at `120x40`,
+      press `Ctrl+F` and search for `"SENEW"`, press `ESC` to unhighlight
+      the block, cursor up to the line `"       Repo URL: <repository URL>"`,
+      then cursor left to column 2.
+    - *Symptom*: Screen shows literal escape fragment corruption
+      `"    [?25lpo URL: <repository URL>"` (missing leading `ESC` `0x1B`
+      from `ESC[?25l` cursor-hide sequence). Corruption disappears when
+      moving cursor left up to the end of the previous line. Reproducible.
+    - *Root Cause*:
+      - `RENDER_STATUS_BAR` (`src/core/ui_render.asm:928`) emitted
+        `\x1b[?25l` **before** `LOCATE_STATUS_ROW` (`\x1b[40;1H`), while the
+        cursor was still on the document line, and retransmitted all 120
+        status-bar columns (~153 B) on every arrow/Home/End keypress.
+      - If the serial link or host terminal drops/swallows a single `0x1B`
+        byte at `Col 4` (1-based col 5, after `"    "`), `[?25l` prints
+        literally over `"   Re"`, producing
+        `"    [?25lpo URL: <repository URL>"`.
+      - Wrapping left past Col 0 onto Line 630 triggers a full-screen
+        `RENDER_SCREEN` redraw even after `ESC` unhighlights the block,
+        repainting Line 631 and clearing the artifact.
+    - *Resolution*:
+      - Reordered `RENDER_STATUS_BAR` in `src/core/ui_render.asm` to call
+        `LOCATE_STATUS_ROW` before `TERM_HIDE_CURSOR` so `\x1b[?25l` is
+        never emitted while the cursor is on a document row.
+      - Added `RENDER_STATUS_POS_ONLY` and `SET_NEED_STATUS_POS`
+        (`NEED_STATUS_RENDER = 2`) in `src/core/ui_render.asm`, wired from
+        `DO_HOME_KEY`, `DO_END_KEY`, and `CHECK_ESC_SEQ` across `src/se.asm`,
+        `src/se_next_cpm.asm`, and `src/se_next.asm`. Pure cursor movement
+        now updates only Field 5 (`"Line <cur:4>/<total:4> Col <col:3> |"`)
+        starting at `left_pad + 55` (~58 B vs ~153 B at `120x40`, a 62%
+        reduction), while full redraws (e.g. Insert/OVR toggle, horizontal
+        panning, block changes) remain intact.
+      - Verified across RomWBW emulator (`verify_status_pos_only.py` `80x24`
+        & `120x40`, `test_sanity.py`, `test_bug_2_1_16.py`,
+        `test_long_lines.py`) and physical RC2014 HIL rig (`120x40` &
+        `80x24`, exact Bug 2.1.179 sequence, plus 180 rapid 25 ms arrow
+        keys across 21,596 B with 0 corrupted ESC sequences).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

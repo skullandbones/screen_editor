@@ -599,9 +599,20 @@ CHECK_DEFERRED_STATUS:
 	RET Z
 
 	; Only status bar / cursor restore needed
-	XOR A
+	CP 2
+	LD A,0
 	LD (NEED_STATUS_RENDER),A
+	JP Z,RENDER_STATUS_POS_ONLY
 	JP RENDER_STATUS_BAR
+
+; Request position-only status update without downgrading full redraw (1)
+SET_NEED_STATUS_POS:
+	LD A,(NEED_STATUS_RENDER)
+	OR A
+	RET NZ
+	LD A,2
+	LD (NEED_STATUS_RENDER),A
+	RET
 
 
 ;------------------------------------------------------------------------------
@@ -925,9 +936,61 @@ LOCATE_STATUS_ROW:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
-RENDER_STATUS_BAR:
+;------------------------------------------------------------------------------
+; RENDER_STATUS_POS_ONLY: Fast status bar update for Field 5 (Line/Col) only
+;
+; Purpose:
+;   Updates only Field 5 ("Line <cur:4>/<total:4> Col <col:3> |") on the bottom
+;   status bar without retransmitting margins, filename, geometry, format, or
+;   mode fields (~59 B vs ~155 B at 120x40). Moves to the status row BEFORE
+;   hiding the cursor so a serial ESC drop can never corrupt document text.
+;
+; Call Usage / Protocol:
+;   Called via JP from FLUSH_DEFERRED_RENDER when NEED_STATUS_RENDER == 2.
+;
+; Inputs:
+;   ACTIVE_ROWS, ACTIVE_COLS, CUR_DOC_ROW, DOC_TOTAL_LINES, CUR_COL.
+;
+; Outputs:
+;   Field 5 updated in reverse video; cursor restored to editor position.
+;
+; Preserves / Modifies:
+;   Clobbers all working registers.
+;------------------------------------------------------------------------------
+RENDER_STATUS_POS_ONLY:
+	; Fall back to full redraw if splash, loading, or far plugin active
+	LD A,(IS_SPLASH_SCREEN)
+	OR A
+	JR NZ,RENDER_STATUS_BAR
+	LD A,(IS_LOADING_FILE)
+	OR A
+	JR NZ,RENDER_STATUS_BAR
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JR NZ,RENDER_STATUS_BAR
+
+	; Position at status row, col = left_pad + 55 (1-based start of Field 5)
+	LD A,(ACTIVE_COLS)
+	SUB STATUS_ENCLOSED_WIDTH
+	SRL A				; A = 1 (80x24) or 21 (120x40)
+	ADD A,55			; 1-based col: 56 (80x24) or 76 (120x40)
+	LD L,A
+	LD A,(ACTIVE_ROWS)
+	LD H,A
+	CALL LOCATE_RC
 	CALL TERM_HIDE_CURSOR
+	CALL TERM_INVERSE_ON
+
+	CALL PRINT_STATUS_FIELD5
+	LD A,' '
+	CALL PUTC
+	LD A,'|'
+	CALL PUTC
+	JP SSRC_RIGHT_PAD_DONE
+
+RENDER_STATUS_BAR:
 	CALL LOCATE_STATUS_ROW
+	CALL TERM_HIDE_CURSOR
 
 	CALL TERM_INVERSE_ON
 
@@ -1245,11 +1308,41 @@ SHOW_STATUS_ROWCOL:
 	JP SSRC_POS_DONE
 
 SSRC_NOT_LOADING:
+	CALL PRINT_STATUS_FIELD5
+SSRC_POS_DONE:
+	; Extreme Right Enclosure: " |" (2 chars)
+	LD A,' '
+	CALL PUTC
+	LD A,'|'
+	CALL PUTC
+
+	; Symmetrical Right Margin: (ACTIVE_COLS - STATUS_ENCLOSED_WIDTH) / 2
+	LD A,(ACTIVE_COLS)
+	SUB STATUS_ENCLOSED_WIDTH
+	SRL A				; A = 1 (80x24) or 21 (120x40)
+	IFDEF TARGET_NEXT_CPM
+	; NextCPM console auto-scrolls when writing to bottom-right col 79
+	OR A
+	JR Z,SSRC_RIGHT_PAD_DONE
+	DEC A
+	ENDIF
+	LD B,A
+	OR A
+	JR Z,SSRC_RIGHT_PAD_DONE
+SSRC_RIGHT_PAD:
+	LD A,' '
+	CALL PUTC
+	DJNZ SSRC_RIGHT_PAD
+SSRC_RIGHT_PAD_DONE:
+	CALL TERM_INVERSE_OFF
+	CALL LOCATE_CURSOR
+	JP TERM_SHOW_CURSOR
+
+; Print Field 5: "Line <cur:4>/<total:4> Col <col:3>" (22 chars)
+PRINT_STATUS_FIELD5:
 	; 1. Prefix: "Line " (5 chars)
 	LD DE,STR_STATUS_POS		; "Line "
 	CALL PRINT_STR
-
-SSRC_NORMAL_POS:
 
 	; 2. Current line: right-justified in 4 chars
 	LD HL,(CUR_DOC_ROW)
@@ -1304,42 +1397,14 @@ SSRC_TOT_PAD_DONE:
 	POP BC
 	LD A,3
 	SUB C				; A = 3 - digits
-	JR C,SSRC_COL_PAD_DONE
-	JR Z,SSRC_COL_PAD_DONE
+	RET C
+	RET Z
 	LD B,A
 SSRC_COL_PAD:
 	LD A,' '
 	CALL PUTC
 	DJNZ SSRC_COL_PAD
-SSRC_COL_PAD_DONE:
-SSRC_POS_DONE:
-	; Extreme Right Enclosure: " |" (2 chars)
-	LD A,' '
-	CALL PUTC
-	LD A,'|'
-	CALL PUTC
-
-	; Symmetrical Right Margin: (ACTIVE_COLS - STATUS_ENCLOSED_WIDTH) / 2
-	LD A,(ACTIVE_COLS)
-	SUB STATUS_ENCLOSED_WIDTH
-	SRL A				; A = 1 (80x24) or 21 (120x40)
-	IFDEF TARGET_NEXT_CPM
-	; NextCPM console auto-scrolls when writing to bottom-right col 79
-	OR A
-	JR Z,SSRC_RIGHT_PAD_DONE
-	DEC A
-	ENDIF
-	LD B,A
-	OR A
-	JR Z,SSRC_RIGHT_PAD_DONE
-SSRC_RIGHT_PAD:
-	LD A,' '
-	CALL PUTC
-	DJNZ SSRC_RIGHT_PAD
-SSRC_RIGHT_PAD_DONE:
-	CALL TERM_INVERSE_OFF
-	CALL LOCATE_CURSOR
-	JP TERM_SHOW_CURSOR
+	RET
 ; MEM_FIELD_WIDTH is defined in include/ui.inc
 
 ;------------------------------------------------------------------------------
