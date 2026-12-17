@@ -244,6 +244,18 @@ J>SUBMIT BUILDSEC    ; Builds SECNEW.COM (ANSI C, bit-for-bit SEC_CZ80.COM)
 J>SENEW              ; or J>SECNEW
 ```
 
+To build any or all of the 22 official Z80 assembly `SE.COM` plugins natively
+with `SEZAS.COM` + `SEZPRL.COM` (100% SHA-256 bit-for-bit parity with Linux
+`make plugins`; `FATFS.PRL` remains host-built via `z88dk`):
+
+```text
+J>GIT CLONE SEPLG --SUBDIR plugins --MAX-KB 0 --FULL
+Repo URL: <repository URL>
+J>SUBMIT BLDPLG ROT13   ; Single plugin (e.g. ROT13, GIT, Z80DBG, ...)
+J>SUBMIT BLDPLG1        ; Batch 1 of 2 (11 plugins)
+J>SUBMIT BLDPLG2        ; Batch 2 of 2 (11 plugins)
+```
+
 - Omitting the URL on the command line prompts `Repo URL:` interactively so
   exact case is preserved (CP/M CCP uppercases CLI arguments; `-F <URLFILE>`
   or an inline URL is also supported).
@@ -255,14 +267,19 @@ J>SENEW              ; or J>SECNEW
   `SEZLD -M -O SECNEW.COM @SECLNK.CFG` (using `CRT0.OBJ`, `SECTRM.OBJ`, and
   `LIBC.LIB`), achieving 100% SHA-256 bit-for-bit parity with Linux-built
   `SEC_CZ80.COM` without overwriting an installed `SEC.COM`.
-- Offline non-`GIT.COM` transfers (XMODEM / SD card) are supported for both
-  `BUILDSE.SUB` (`HAL_MEM.ASM`, `HAL_STOR.ASM`, `HAL_CON.ASM`, `SE_VER.INC`)
-  and `BUILDSEC.SUB` (`HAL_CON.C`, `HAL_KBD.C`, `HAL_MEM.C`, `HAL_STOR.C`,
-  `SECLNK.CFG`, `SECTRM.OBJ`).
+- `plugins/BLDPLG.SUB` (`BLDPLG1.SUB` / `BLDPLG2.SUB`) assembles each plugin
+  at `0100H` and `0200H` (`SEZAS -P -ORG 0200H`) and packages `.PRL`/`.OVL`
+  via `SEZPRL -C PLGCFG.CFG` with auto-synthesized `PLGVER.CFG` stamps.
+- Offline non-`GIT.COM` transfers (XMODEM / SD card) are supported for
+  `BUILDSE.SUB` (`HAL_MEM.ASM`, `HAL_STOR.ASM`, `HAL_CON.ASM`, `SE_VER.INC`),
+  `BUILDSEC.SUB` (`HAL_CON.C`, `HAL_KBD.C`, `HAL_MEM.C`, `HAL_STOR.C`,
+  `SECLNK.CFG`, `SECTRM.OBJ`), and `BLDPLG*.SUB` (`PLGCFG.CFG`, `PLGDEF.CFG`,
+  `PLGVER.INC`, `PLGVR.INC`, `PLGDAT.INC`, `CPNET_CR.INC`).
 - Full instructions and Far-RAM options (`-MAUTO`, `-MFAR`, `-MTPA`,
   `-MBANKS N`, `-MMAP`) are documented in
-  [docs/SECZ80_USER_GUIDE.md](docs/SECZ80_USER_GUIDE.md) (Sections 4.1.1 &
-  4.1.2) and [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Examples H & I).
+  [docs/SECZ80_USER_GUIDE.md](docs/SECZ80_USER_GUIDE.md) (Sections 4.1.1,
+  4.1.2 & 4.1.3) and [docs/GITGUIDE.TXT](docs/GITGUIDE.TXT) (Examples H, I &
+  J).
 
 ---
 

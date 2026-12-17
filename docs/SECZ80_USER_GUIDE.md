@@ -34,6 +34,7 @@ programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
      section-level dead-code-stripping relocating linker (`SEZLD.COM` with
      `--gc-sections`, `.DBG` source-debug emission, `-mprl`/`-movl` SE plugin
      output, and RomWBW Far-RAM banking), library archiver (`SEZAR.COM`),
+     CP/M 3 PRL/OVL plugin packager (`SEZPRL.COM`),
      modular 90-module `LIBC.LIB` (buffered `FILE *`, `malloc`/`free`,
      `qsort`, `<ctype.h>`, `<stdarg.h>`, `<setjmp.h>`, `<fcntl.h>`,
      `<unistd.h>`, `<hbios.h>`, `<z180.h>`, `<se_plugin.h>`), and 18-module
@@ -41,9 +42,10 @@ programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
      core routines.
    - Dual-target & self-hosting: identical C89 source builds both native CP/M
      `.COM` tools (`SEZ*.COM`), fast Linux host cross-tools (`sezcc`,
-     `sezcpp`, `sezp1`, `sezcg`, `sezopt`, `sezas`, `sezld`, `sezar`), and
+     `sezcpp`, `sezp1`, `sezcg`, `sezopt`, `sezas`, `sezld`, `sezar`,
+     `sezprl`), and
      passes 3-stage Stage 2 == Stage 3 zero-diff self-hosting on RomWBW.
-   - Git-anchored auto-versioning: all 8 dual-target binaries accept `-V` /
+   - Git-anchored auto-versioning: all 9 dual-target binaries accept `-V` /
      `--version` (reporting `<tool> v<MAJOR.MINOR.PATCH> (<sha>, <date>)`),
      generated at build time from `tools/secz80/SECZ80_VERSION` by
      `tools/secz80/gen_secz80_version.py` into `tools/secz80/src/cz80_ver.h`.
@@ -230,6 +232,9 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-MAUTO` / `-MFAR` / `-MTPA` | Far-RAM policy (6 tools, default `-MAUTO`) |
 | `-MBANKS N` | Cap Far-RAM usage to `N` 32 KB banks (`>= 2`) |
 | `-MMAP` | Probe RomWBW HBIOS Far RAM, print telemetry, exit `0` |
+| `-ORG <HEX>` (`SEZAS`) | Override initial `ORG` (e.g. `-ORG 0200H` for PRL) |
+| `-P` (`SEZAS`) | Emit flat binary with 8-byte `ZPRL` exact-length header |
+| `-C CFG NAME` (`SEZPRL`) | Package `T100.BIN` + `T200.BIN` via `PLGCFG.CFG` |
 | `@FILE` (`SEZLD`) | Expand linker response file (e.g. `@SECLNK.CFG`) |
 | `-O FILE` / `-o file` | Output filename (default: first input stem + `.COM`) |
 
@@ -291,6 +296,43 @@ printed before any Far-RAM bank is accessed.
   naming conventions and 8.3 header basenames automatically. To rebuild
   `SECTRM.OBJ` from source on CP/M, assemble `tools/secz80/sec_hal_tramp.asm`
   as `SEZAS -O SECTRM.OBJ SECTRM.ASM`.
+
+### 4.1.3 Native `SE.COM` Plugin Builds on SC131 / RC2014 (`SEZAS` + `SEZPRL`)
+
+All 22 official Z80 assembly `SE.COM` plugins (`.PRL` and `.OVL`) can be
+assembled and packaged natively on SC131 / RC2014 RomWBW hardware using
+`SEZAS.COM` (`-P` exact-length header + `-ORG 0200H`) and `SEZPRL.COM`
+(the native CP/M 3 PRL/OVL packager, equivalent to `tools/mkprl.py`):
+
+- With `GIT.COM` (100% SHA-256 bit-for-bit parity with Linux `make plugins`):
+  ```text
+  J>GIT CLONE SEPLG --SUBDIR plugins --MAX-KB 0 --FULL
+  Repo URL: <repository URL>
+  J>SUBMIT BLDPLG ROT13
+  J>SUBMIT BLDPLG1
+  J>SUBMIT BLDPLG2
+  ```
+  `cpnet_git.py` automatically materializes `ver_gen/*.inc`, `PLGVER.CFG`
+  (git-derived plugin version/date/SHA stamps), and `CPNET_CR.INC` (mirrored
+  from `tools/cpnet_crypto/cpnet_crypto.inc`) inside the `SUBDIR=plugins`
+  mapping. `plugins/BLDPLG.SUB` builds any single plugin by name
+  (`SUBMIT BLDPLG <NAME>`), while `plugins/BLDPLG1.SUB` (11 plugins) and
+  `plugins/BLDPLG2.SUB` (11 plugins) batch-build all 22 official Z80 assembly
+  plugins directly into the build drive using `plugins/PLGCFG.CFG`.
+- Without `GIT.COM` (offline XMODEM / SD card transfer): copy the target
+  `<NAME>.ASM` source(s) (plus `CPNET_CR.INC` for `GIT.ASM` / `TERM.ASM`),
+  `plugins/PLGCFG.CFG`, `plugins/PLGDEF.CFG`, `plugins/PLGVER.INC`,
+  `plugins/PLGVR.INC`, `plugins/PLGDAT.INC`, and `plugins/BLDPLG*.SUB`
+  alongside `SEZAS.COM` and `SEZPRL.COM`, then run `SUBMIT BLDPLG <NAME>`.
+  When `FILES.GIT` and `PLGVER.CFG` are absent, `SEZAS.COM` automatically
+  falls back to `PLGVER.INC` / `PLGVR.INC` / `PLGDAT.INC` and `SEZPRL.COM`
+  stamps headers from `PLGDEF.CFG` (`1.0.0`, `CP/M-Natv`).
+- **Scope notes**:
+  - Custom C plugins continue to build natively in one step via
+    `SECZ80 -MPRL` / `SECZ80 -MOVL`.
+  - `FATFS.PRL` (Elm-Chan FatFs, written in C and occupying `31,659 / 32,768`
+    bytes, `+1,109 B` headroom) remains a Linux host build (`make plugins`,
+    compiled with `z88dk`).
 
 ### 4.2 Multi-File Build & Custom Library Example
 
