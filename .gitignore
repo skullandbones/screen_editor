@@ -68,6 +68,8 @@ plugins/ver_gen/
 *.idx
 *.CFG
 !src/SECLNK.CFG
+!plugins/PLGCFG.CFG
+!plugins/PLGDEF.CFG
 *.bmp
 
 
