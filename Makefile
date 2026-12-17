@@ -676,6 +676,22 @@ CRC32.COM: tools/crc32_cpm/crc32.asm
 	@echo "==> Assembling CRC32.COM (CP/M fast CRC32 scanner)..."
 	$(Z80ASM) -b -o=CRC32.COM tools/crc32_cpm/crc32.asm
 
+GREP_SRCS = tools/grep_cpm/grep_main.c tools/grep_cpm/grep_io.c \
+	tools/grep_cpm/grep_match.c tools/grep_cpm/grep_bdos.c \
+	tools/grep_cpm/grep_fat.c tools/grep_cpm/grep_net.c \
+	tools/grep_cpm/grep_ff.c
+GREP_HDRS = tools/grep_cpm/grep_cpm.h tools/grep_cpm/ffconf.h \
+	plugins/fat/source/ff.c plugins/fat/source/diskio.c
+
+grep-com: GREP.COM
+
+GREP.COM: $(GREP_SRCS) $(GREP_HDRS) tools/grep_cpm/gen_grep_version.py
+	@python3 tools/grep_cpm/gen_grep_version.py
+	@echo "==> Compiling GREP.COM (CP/M + FAT U2/U4 + CP/NET grep)..."
+	$(ZCC) $(CZ_ZCC_FLG) -Itools/grep_cpm -Iplugins/fat/source \
+		-o GREP.COM $(GREP_SRCS)
+	python3 check_ccp.py GREP.COM
+
 CZVER_HDR   = tools/secz80/src/cz80_ver.h
 SEZOPT_HDRS = tools/secz80/src/cz80_defs.h $(CZVER_HDR)
 SEZP1_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
@@ -1197,6 +1213,7 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM CRC32.COM \
+		GREP.COM GREP.map GREP_BSS.bin \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
 		sezp1 SEZP1.COM SEZP1.map SEZP1_BSS.bin \
