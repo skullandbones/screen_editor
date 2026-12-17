@@ -1503,6 +1503,129 @@ def run_tests() -> bool:
         print("[+] Step 17: FNC_GIT_CLONE --DRIVE J0: + --MAX-KB 0 verified.",
               flush=True)
 
+        # ---- Step 18: 2KB Native Bulk-Block GET & PUT + NAK Retry ----
+        print("[*] Step 18: Testing 2KB BULK_GET / BULK_PUT & NAK retry...",
+              flush=True)
+        from tests.hil.cpnet_git import (
+            BULK_2K_CAP,
+            BULK_ACK,
+            BULK_NAK,
+            BULK_STX,
+        )
+
+        class _MemTransport:
+            def __init__(self, rx_init: bytes = b"") -> None:
+                self.rx = bytearray(rx_init)
+                self.tx = bytearray()
+
+            def read_exact(self, size: int, timeout: float):
+                if len(self.rx) < size:
+                    return None
+                out_b = bytes(self.rx[:size])
+                del self.rx[:size]
+                return out_b
+
+            def write_all(self, data: bytes) -> None:
+                self.tx.extend(data)
+
+        # 18a: BULK_PUT 5,000-byte file with 1 corrupted-checksum NAK retry
+        bdata = bytes([(i * 37 + 13) & 0xFF for i in range(5000)])
+        bdata_txt = b"BULK18 LINE\r\n" * 385  # 5,005 B text file
+        f18 = name_to_fcb11("BULK18.TXT")
+        r_op = git_srv.handle_payload(
+            sid, FNC_GIT_PUT_FILE, bytes([sess9, 0, 6]) + b"MYPROJ" + f18
+        )
+        if len(r_op) < 2 or r_op[0] != GIT_OK or not (r_op[1] & BULK_2K_CAP):
+            print(f"[-] Step 18: OPEN_PUT missing BULK_2K_CAP: {r_op!r}",
+                  flush=True)
+            return False
+        r_bp = git_srv.handle_payload(
+            sid, FNC_GIT_PUT_FILE, bytes([sess9, 3])
+        )
+        if r_bp != bytes([GIT_OK]) or git_srv.pop_pending_bulk() != (
+            "put", sid
+        ):
+            print(f"[-] Step 18: BULK_PUT arm failed: {r_bp!r}", flush=True)
+            return False
+        # Build 3 blocks (2048, 2048, 909), corrupt block 0 once then resend
+        tx_stream = bytearray()
+        for idx_b, off_b in enumerate((0, 2048, 4096)):
+            ch = bdata_txt[off_b:off_b + 2048]
+            lh = struct.pack("<H", len(ch))
+            s1, s2 = git_srv._fletcher16(lh + ch)
+            if idx_b == 0:
+                tx_stream.extend(
+                    bytes([BULK_STX]) + lh + ch + bytes([s1 ^ 0xFF, s2])
+                )
+            tx_stream.extend(bytes([BULK_STX]) + lh + ch + bytes([s1, s2]))
+        tx_stream.extend(bytes([BULK_STX, 0, 0]))
+        mt_put = _MemTransport(bytes(tx_stream))
+        if not git_srv.run_bulk_put(mt_put, sid):
+            print("[-] Step 18: run_bulk_put returned False.", flush=True)
+            return False
+        if BULK_NAK not in mt_put.tx:
+            print(f"[-] Step 18: Expected NAK on corrupted block: "
+                  f"{bytes(mt_put.tx)!r}", flush=True)
+            return False
+        crc18 = crc32_u32(bdata_txt)
+        r_fp = git_srv.handle_payload(
+            sid, FNC_GIT_PUT_FILE,
+            bytes([sess9, 2]) + struct.pack("<I", crc18),
+        )
+        if r_fp != bytes([GIT_OK]):
+            print(f"[-] Step 18: FINISH_PUT failed: {r_fp!r}", flush=True)
+            return False
+
+        # 18b: BULK_GET same 5,005-byte file with 1 NAK retry on block 0
+        r_og = git_srv.handle_payload(
+            sid, FNC_GIT_GET_FILE, bytes([sess9, 0, 6]) + b"MYPROJ" + f18
+        )
+        if len(r_og) < 10 or r_og[0] != GIT_OK or not (r_og[9] & BULK_2K_CAP):
+            print(f"[-] Step 18: OPEN_GET missing BULK_2K_CAP: {r_og!r}",
+                  flush=True)
+            return False
+        r_bg = git_srv.handle_payload(
+            sid, FNC_GIT_GET_FILE, bytes([sess9, 2])
+        )
+        if r_bg != bytes([GIT_OK]) or git_srv.pop_pending_bulk() != (
+            "get", sid
+        ):
+            print(f"[-] Step 18: BULK_GET arm failed: {r_bg!r}", flush=True)
+            return False
+        # Client sends: init ACK, NAK (retry blk 0), ACK, ACK, ACK, final ACK
+        mt_get = _MemTransport(
+            bytes([BULK_ACK, BULK_NAK, BULK_ACK, BULK_ACK, BULK_ACK, BULK_ACK])
+        )
+        if not git_srv.run_bulk_get(mt_get, sid):
+            print("[-] Step 18: run_bulk_get returned False.", flush=True)
+            return False
+        # Verify streamed blocks: 4 data blocks (blk0 sent twice) + 3B EOF
+        got_raw = bytes(mt_get.tx)
+        pos = 0
+        rebuilt = bytearray()
+        blk_seen = 0
+        while pos < len(got_raw):
+            assert got_raw[pos] == BULK_STX
+            blen = got_raw[pos + 1] | (got_raw[pos + 2] << 8)
+            pos += 3
+            if blen == 0:
+                break
+            pl = got_raw[pos:pos + blen]
+            s1, s2 = git_srv._fletcher16(
+                struct.pack("<H", blen) + pl
+            )
+            assert got_raw[pos + blen] == s1 and got_raw[pos + blen + 1] == s2
+            pos += blen + 2
+            blk_seen += 1
+            if blk_seen != 1:  # Skip first (NAK'd) copy of block 0
+                rebuilt.extend(pl)
+        if bytes(rebuilt) != bdata_txt:
+            print(f"[-] Step 18: BULK_GET mismatch: len={len(rebuilt)} vs "
+                  f"{len(bdata_txt)}", flush=True)
+            return False
+        print("[+] Step 18: 2KB BULK_GET / BULK_PUT and NAK retry verified.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)

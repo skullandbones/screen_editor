@@ -8121,7 +8121,22 @@ PUT_PLAN_FILE:
 	OR	A
 	RET	NZ
 
-	; Stream 128B sectors (trimmed at 0x1A if text) in <=96B chunks
+	; Check if server advertises 2KB bulk-put and encryption is off
+	LD	A,(CFG_ENCRYPT)
+	OR	A
+	JR	NZ,PPF_LEGACY
+	LD	A,(RX_LEN)
+	CP	2
+	JR	C,PPF_LEGACY
+	LD	A,(PKT_BUF+1)
+	AND	01H
+	JR	Z,PPF_LEGACY
+	CALL	PPF_BULK_PUT
+	JP	NC,PPF_EOF
+	RET
+
+PPF_LEGACY:
+	; Stream 128B sectors (trimmed at 0x1A if text) in <=128B chunks
 	CALL	CRC32_INIT
 PPF_RD_LP:
 	LD	DE,IO_DMA
@@ -8255,7 +8270,19 @@ GET_PLAN_FILE:
 	OR	A
 	RET	NZ
 
-	; Save expected CRC32 from PKT_BUF+5..8
+	; Save expected CRC32 from PKT_BUF+5..8 and bulk capability
+	XOR	A
+	LD	(BULK_CAP),A
+	LD	A,(CFG_ENCRYPT)
+	OR	A
+	JR	NZ,GPF_NO_BCAP
+	LD	A,(RX_LEN)
+	CP	10
+	JR	C,GPF_NO_BCAP
+	LD	A,(PKT_BUF+9)
+	AND	01H
+	LD	(BULK_CAP),A
+GPF_NO_BCAP:
 	LD	HL,PKT_BUF+5
 	LD	DE,EXP_CRC
 	LD	BC,4
@@ -8267,6 +8294,14 @@ GET_PLAN_FILE:
 	CALL	OPEN_TMP_WRITE
 	RET	C
 	CALL	CRC32_INIT
+	LD	A,(BULK_CAP)
+	OR	A
+	JR	Z,GPF_LEGACY
+	CALL	GPF_BULK_GET
+	JR	NC,GPF_VERIFY
+	JP	GPF_ABORT
+
+GPF_LEGACY:
 	LD	HL,0
 	LD	(GET_OFF_LO),HL
 	LD	(GET_OFF_HI),HL
@@ -8321,6 +8356,7 @@ GPF_CHK:
 	JR	NZ,GPF_LP
 
 	; Verify CRC32 before committing GIT.$$$ -> target
+GPF_VERIFY:
 	CALL	CRC32_FINAL
 	LD	HL,CRC_REG
 	LD	DE,EXP_CRC
@@ -8347,6 +8383,357 @@ GPF_ABORT:
 	CALL	ABORT_TMP_WRITE
 	SCF
 	RET
+
+;------------------------------------------------------------------------------
+; GPF_BULK_GET: Receive open file in 2KB Fletcher-16 blocks over Port B
+;------------------------------------------------------------------------------
+GPF_BULK_GET:
+	; Request BULK_GET (FNC_GIT_GET sub=2)
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),2			; sub = 2 BULK_GET
+	LD	A,2
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_GET
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JP	NZ,BGL_FAIL
+	XOR	A
+	LD	(BULK_RETRY),A
+	; Send initial ACK (0x06) to trigger first 2KB block
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+	RET	C
+BGL_NEXT:
+	; Wait for STX (0x02), skipping idle-high 0xFF glitches
+	CALL	SER_READ_BYTE
+	JP	C,BGL_NAK
+	CP	0FFH
+	JR	Z,BGL_NEXT
+	CP	02H
+	JR	NZ,BGL_NEXT
+	; Read 16-bit LE block length (C=lo, B=hi)
+	CALL	SER_READ_BYTE
+	JP	C,BGL_NAK
+	LD	C,A
+	CALL	SER_READ_BYTE
+	JP	C,BGL_NAK
+	LD	B,A
+	LD	(BULK_LEN),BC
+	OR	C
+	JP	Z,BGL_EOF
+	; Validate len <= 2048
+	LD	A,B
+	CP	8
+	JR	C,BGL_LEN_OK
+	JP	NZ,BGL_NAK
+	LD	A,C
+	OR	A
+	JP	NZ,BGL_NAK
+BGL_LEN_OK:
+	; Fletcher-16 (D=s1, E=s2) over len_lo, len_hi, payload
+	LD	D,C
+	LD	E,C
+	LD	A,B
+	ADD	A,D
+	LD	D,A
+	ADD	A,E
+	LD	E,A
+	LD	HL,BULK_BUF
+BGL_RD_LP:
+	; Check how many RX bytes are already queued in HBIOS ring buffer
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIST
+	CALL	HBIOS_ENTRY
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,BGL_RD_BURST
+	; Ring buffer empty: wait for 1 byte with full timeout guard
+	CALL	SER_READ_BYTE
+	JP	C,BGL_NAK
+	LD	(HL),A
+	INC	HL
+	ADD	A,D
+	LD	D,A
+	ADD	A,E
+	LD	E,A
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,BGL_RD_LP
+	JR	BGL_RD_DONE
+BGL_RD_BURST:
+	; Drain up to A guaranteed-queued bytes with 1 HBIOS BF_CIOIN each
+	LD	(BULK_BURST),A
+BGL_RB_LP:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIN
+	CALL	HBIOS_ENTRY
+	LD	A,E
+	POP	HL
+	POP	DE
+	POP	BC
+	LD	(HL),A
+	INC	HL
+	ADD	A,D
+	LD	D,A
+	ADD	A,E
+	LD	E,A
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,BGL_RD_DONE
+	LD	A,(BULK_BURST)
+	DEC	A
+	LD	(BULK_BURST),A
+	JR	NZ,BGL_RB_LP
+	JR	BGL_RD_LP
+BGL_RD_DONE:
+	; Verify 2-byte Fletcher-16 trailer
+	CALL	SER_READ_BYTE
+	JR	C,BGL_NAK
+	CP	D
+	JR	NZ,BGL_NAK_DRAIN
+	CALL	SER_READ_BYTE
+	JR	C,BGL_NAK
+	CP	E
+	JR	NZ,BGL_NAK
+	; Block OK: reset retry, update CRC32 and write to GIT.$$$
+	XOR	A
+	LD	(BULK_RETRY),A
+	LD	HL,BULK_BUF
+	LD	DE,(BULK_LEN)
+BGL_WR_LP:
+	LD	A,D
+	OR	E
+	JR	Z,BGL_WR_DONE
+	LD	A,D
+	OR	A
+	JR	NZ,BGL_WR_128
+	LD	A,E
+	CP	128
+	JR	NC,BGL_WR_128
+	LD	B,A
+	JR	BGL_WR_DO
+BGL_WR_128:
+	LD	B,128
+BGL_WR_DO:
+	PUSH	DE
+	PUSH	HL
+	PUSH	BC
+	CALL	CRC32_UPDATE_BUF
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	CALL	WRITE_TMP_BYTES
+	POP	BC
+	POP	HL
+	POP	DE
+	LD	A,B
+	ADD	A,L
+	LD	L,A
+	JR	NC,BGL_HL_NC
+	INC	H
+BGL_HL_NC:
+	LD	A,E
+	SUB	B
+	LD	E,A
+	JR	NC,BGL_WR_LP
+	DEC	D
+	JR	BGL_WR_LP
+BGL_WR_DONE:
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+	RET	C
+	JP	BGL_NEXT
+BGL_NAK_DRAIN:
+	CALL	SER_READ_BYTE		; Consume second checksum byte
+BGL_NAK:
+	LD	A,(BULK_RETRY)
+	INC	A
+	LD	(BULK_RETRY),A
+	CP	5
+	JR	NC,BGL_CAN
+	LD	A,15H			; NAK
+	CALL	SER_WRITE_BYTE
+	RET	C
+	JP	BGL_NEXT
+BGL_CAN:
+	LD	A,18H			; CAN
+	CALL	SER_WRITE_BYTE
+BGL_FAIL:
+	SCF
+	RET
+BGL_EOF:
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+	RET
+
+;------------------------------------------------------------------------------
+; PPF_BULK_PUT: Send open WORK_FCB in 2KB Fletcher-16 blocks over Port B
+;------------------------------------------------------------------------------
+PPF_BULK_PUT:
+	; Request BULK_PUT (FNC_GIT_PUT sub=3)
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),3			; sub = 3 BULK_PUT
+	LD	A,2
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,BGL_FAIL
+	CALL	CRC32_INIT
+	XOR	A
+	LD	(BULK_EOF),A
+	; Wait for initial server ACK (0x06)
+	CALL	SER_WAIT_ACK
+	RET	C
+BPL_FILL:
+	; Fill up to 16 sectors (2048B) into BULK_BUF
+	LD	HL,BULK_BUF
+	LD	(BULK_PTR),HL
+	LD	HL,0
+	LD	(BULK_LEN),HL
+	LD	A,16
+	LD	(BULK_SEC_CNT),A
+BPL_RD_LP:
+	LD	A,(BULK_EOF)
+	OR	A
+	JR	NZ,BPL_SEND_CHK
+	LD	DE,IO_DMA
+	LD	C,26
+	CALL	BDOS
+	LD	DE,WORK_FCB
+	LD	C,20			; BDOS Read Sequential
+	CALL	BDOS
+	OR	A
+	JR	NZ,BPL_MARK_EOF
+	CALL	SECTOR_EFF_LEN		; B = len (0..128)
+	LD	A,B
+	OR	A
+	JR	Z,BPL_MARK_EOF
+	; Update CRC32 and copy B bytes to BULK_BUF
+	PUSH	BC
+	LD	HL,IO_DMA
+	CALL	CRC32_UPDATE_BUF
+	POP	BC
+	LD	C,B
+	LD	B,0
+	LD	HL,(BULK_LEN)
+	ADD	HL,BC
+	LD	(BULK_LEN),HL
+	LD	DE,(BULK_PTR)
+	LD	HL,IO_DMA
+	LDIR
+	LD	(BULK_PTR),DE
+	LD	A,(SEC_HIT_EOF)
+	OR	A
+	JR	NZ,BPL_MARK_EOF
+	LD	A,(BULK_SEC_CNT)
+	DEC	A
+	LD	(BULK_SEC_CNT),A
+	JR	NZ,BPL_RD_LP
+	JR	BPL_SEND_CHK
+BPL_MARK_EOF:
+	LD	A,1
+	LD	(BULK_EOF),A
+BPL_SEND_CHK:
+	LD	BC,(BULK_LEN)
+	LD	A,B
+	OR	C
+	JR	Z,BPL_SEND_EOF
+	XOR	A
+	LD	(BULK_RETRY),A
+BPL_TX_TRY:
+	LD	BC,(BULK_LEN)
+	LD	A,02H			; STX
+	CALL	SER_WRITE_BYTE
+	RET	C
+	LD	A,C
+	CALL	SER_WRITE_BYTE
+	RET	C
+	LD	A,B
+	CALL	SER_WRITE_BYTE
+	RET	C
+	LD	D,C
+	LD	E,C
+	LD	A,B
+	ADD	A,D
+	LD	D,A
+	ADD	A,E
+	LD	E,A
+	LD	HL,BULK_BUF
+BPL_TX_LP:
+	LD	A,(HL)
+	INC	HL
+	CALL	SER_WRITE_BYTE
+	RET	C
+	ADD	A,D
+	LD	D,A
+	ADD	A,E
+	LD	E,A
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,BPL_TX_LP
+	LD	A,D
+	CALL	SER_WRITE_BYTE
+	RET	C
+	LD	A,E
+	CALL	SER_WRITE_BYTE
+	RET	C
+BPL_WAIT_ANS:
+	CALL	SER_READ_BYTE
+	RET	C
+	CP	0FFH
+	JR	Z,BPL_WAIT_ANS
+	CP	CPN_ACK
+	JR	Z,BPL_BLK_OK
+	CP	15H			; NAK -> retry
+	JP	NZ,BGL_FAIL
+	LD	A,(BULK_RETRY)
+	INC	A
+	LD	(BULK_RETRY),A
+	CP	5
+	JP	NC,BGL_FAIL
+	JR	BPL_TX_TRY
+BPL_BLK_OK:
+	LD	A,(BULK_EOF)
+	OR	A
+	JP	Z,BPL_FILL
+BPL_SEND_EOF:
+	LD	A,02H
+	CALL	SER_WRITE_BYTE
+	RET	C
+	XOR	A
+	CALL	SER_WRITE_BYTE
+	RET	C
+	XOR	A
+	CALL	SER_WRITE_BYTE
+	RET	C
+	JP	SER_WAIT_ACK
 
 SAFE_ERASE_PLAN_FILE:
 	; Never erase control files (.GIT/GITMSG.TMP/GIT.$$$) or GIT.COM;
@@ -11701,6 +12088,13 @@ SER_READ_BYTE:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	; Fast path: avoid timeout setup when RX byte is already queued
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIST
+	CALL	HBIOS_ENTRY
+	OR	A
+	JR	NZ,SRB_READY
 	LD	A,(CFG_TIMEOUT_S)
 	LD	B,A
 	XOR	A
@@ -12246,6 +12640,13 @@ GET_OFF_HI:	DW	0
 PUT_REM:	DB	0
 PUT_THIS:	DB	0
 PUT_PTR:	DW	0
+BULK_CAP:	DB	0
+BULK_RETRY:	DB	0
+BULK_EOF:	DB	0
+BULK_SEC_CNT:	DB	0
+BULK_BURST:	DB	0
+BULK_LEN:	DW	0
+BULK_PTR:	DW	0
 
 TMP_POS:	DB	0
 TARGET_FCB_PTR:	DW	0
@@ -12339,4 +12740,5 @@ FILE_LIST	EQU	ALL_LIST
 CLONE_SUBDIR	EQU	ALL_LIST + (MAX_FILES * 11)
 CLONE_URL_BUF	EQU	CLONE_SUBDIR + 40
 CRYPTO_BSS	EQU	HIST_BUF + (HIST_MAX * HIST_STRIDE)
-LOCAL_STACK	EQU	CRYPTO_BSS + CRYPTO_BSS_SIZE + 256
+BULK_BUF	EQU	CRYPTO_BSS + CRYPTO_BSS_SIZE
+LOCAL_STACK	EQU	BULK_BUF + 2048 + 256

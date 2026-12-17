@@ -97,6 +97,13 @@ WT_FORCE = 0x01
 DEFAULT_MAX_WORKTREES = 16
 
 MAX_CHUNK_BYTES = 220
+BULK_2K_CAP = 0x01
+BULK_BLOCK_SIZE = 2048
+BULK_STX = 0x02
+BULK_ACK = 0x06
+BULK_NAK = 0x15
+BULK_CAN = 0x18
+BULK_MAX_RETRIES = 5
 MAX_OUT_BYTES = 32768
 MAX_BODY_BYTES = 8192
 MAX_CLONE_URL_BYTES = 512
@@ -550,6 +557,7 @@ class CpnetGitService:
         self.clone_max_entries = max(1, int(clone_max_entries))
         self.mapped_max_files = max(1, int(mapped_max_files))
         self.max_worktrees = max(1, int(max_worktrees))
+        self._pending_bulk: Optional[Tuple[str, int]] = None
         self._clients: Dict[int, _ClientGitState] = {}
 
     def _get_client(self, sid: int) -> _ClientGitState:
@@ -2443,10 +2451,16 @@ class CpnetGitService:
             st.put_tag = tag
             st.put_name = fname
             st.put_buf.clear()
-            return bytes([GIT_OK])
+            return bytes([GIT_OK, BULK_2K_CAP])
 
         if sub == 1:
             st.put_buf.extend(data[1:])
+            return bytes([GIT_OK])
+
+        if sub == 3:
+            if not st.put_name:
+                return bytes([GIT_ERR_BAD_CMD])
+            self._pending_bulk = ("put", sid)
             return bytes([GIT_OK])
 
         if sub == 2:
@@ -2540,8 +2554,10 @@ class CpnetGitService:
                     )
             except OSError:
                 return bytes([GIT_ERR_GENERAL])
-            return bytes([GIT_OK]) + struct.pack(
-                "<II", len(st.get_buf), crc32_u32(st.get_buf)
+            return (
+                bytes([GIT_OK])
+                + struct.pack("<II", len(st.get_buf), crc32_u32(st.get_buf))
+                + bytes([BULK_2K_CAP])
             )
 
         if sub == 1:
@@ -2556,7 +2572,123 @@ class CpnetGitService:
             )
             return bytes([GIT_OK, flags]) + chunk
 
+        if sub == 2:
+            self._pending_bulk = ("get", sid)
+            return bytes([GIT_OK])
+
         return bytes([GIT_ERR_BAD_CMD])
+
+    def pop_pending_bulk(self) -> Optional[Tuple[str, int]]:
+        """Returns and clears any pending raw bulk-transfer handoff."""
+        pending = self._pending_bulk
+        self._pending_bulk = None
+        return pending
+
+    @staticmethod
+    def _fletcher16(data: bytes) -> Tuple[int, int]:
+        s1 = 0
+        s2 = 0
+        for b in data:
+            s1 = (s1 + b) & 0xFF
+            s2 = (s2 + s1) & 0xFF
+        return s1, s2
+
+    @staticmethod
+    def _read_bulk_ctrl(transport, timeout: float) -> Optional[int]:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            rem = max(0.05, deadline - time.monotonic())
+            b = transport.read_exact(1, timeout=min(rem, 0.5))
+            if b is None:
+                continue
+            val = b[0]
+            if val == 0xFF:
+                continue
+            return val
+        return None
+
+    def run_bulk_get(
+        self, transport, sid: int, verbose: bool = False
+    ) -> bool:
+        """Streams st.get_buf to CP/M in 2 KB Fletcher-16 blocks."""
+        st = self._get_client(sid)
+        buf = st.get_buf
+        ctrl = self._read_bulk_ctrl(transport, timeout=5.0)
+        if ctrl != BULK_ACK:
+            return False
+        offset = 0
+        while True:
+            chunk = buf[offset:offset + BULK_BLOCK_SIZE]
+            hdr = struct.pack("<BH", BULK_STX, len(chunk))
+            if not chunk:
+                transport.write_all(hdr)
+                fin = self._read_bulk_ctrl(transport, timeout=5.0)
+                return fin == BULK_ACK
+            s1, s2 = self._fletcher16(hdr[1:] + chunk)
+            frame = hdr + chunk + bytes([s1, s2])
+            ok = False
+            write_fn = getattr(transport, "write_bulk", transport.write_all)
+            for _ in range(BULK_MAX_RETRIES):
+                write_fn(frame)
+                ans = self._read_bulk_ctrl(transport, timeout=8.0)
+                if ans == BULK_ACK:
+                    ok = True
+                    break
+                if ans == BULK_NAK:
+                    if verbose:
+                        print("[*] [GIT] BULK_GET NAK retry", flush=True)
+                    continue
+                return False
+            if not ok:
+                return False
+            offset += len(chunk)
+
+    def run_bulk_put(
+        self, transport, sid: int, verbose: bool = False
+    ) -> bool:
+        """Receives 2 KB Fletcher-16 blocks from CP/M into st.put_buf."""
+        st = self._get_client(sid)
+        time.sleep(0.004)
+        transport.write_all(bytes([BULK_ACK]))
+        while True:
+            retries = 0
+            while retries < BULK_MAX_RETRIES:
+                ctrl = self._read_bulk_ctrl(transport, timeout=8.0)
+                if ctrl is None or ctrl == BULK_CAN:
+                    return False
+                if ctrl != BULK_STX:
+                    continue
+                lh = transport.read_exact(2, timeout=2.0)
+                if lh is None:
+                    retries += 1
+                    transport.write_all(bytes([BULK_NAK]))
+                    continue
+                blen = lh[0] | (lh[1] << 8)
+                if blen == 0:
+                    transport.write_all(bytes([BULK_ACK]))
+                    return True
+                if blen > BULK_BLOCK_SIZE:
+                    retries += 1
+                    transport.write_all(bytes([BULK_NAK]))
+                    continue
+                body = transport.read_exact(blen + 2, timeout=5.0)
+                if body is None:
+                    retries += 1
+                    transport.write_all(bytes([BULK_NAK]))
+                    continue
+                payload = body[:blen]
+                s1, s2 = self._fletcher16(lh + payload)
+                if body[blen] == s1 and body[blen + 1] == s2:
+                    st.put_buf.extend(payload)
+                    transport.write_all(bytes([BULK_ACK]))
+                    break
+                retries += 1
+                if verbose:
+                    print("[*] [GIT] BULK_PUT bad cks -> NAK", flush=True)
+                transport.write_all(bytes([BULK_NAK]))
+            else:
+                transport.write_all(bytes([BULK_CAN]))
+                return False
 
     def _handle_exec(self, sid: int, data: bytes) -> bytes:
         if len(data) < 1:

@@ -182,6 +182,11 @@ class SerialDriverTransport:
             if off + 2 < len(data):
                 time.sleep(0.004)
 
+    def write_bulk(self, data: bytes) -> None:
+        """Full-speed write for Bank-0 EI bulk transfers (GIT.COM)."""
+        self._check_stopped()
+        self._driver.write(data)
+
 
 @dataclass
 class CpnetPacket:
@@ -1039,6 +1044,17 @@ class CpnetSerialServer:
                 # 1-byte-RDR UARTs (Z180 ASCI1) consume ACK before ENQ.
                 time.sleep(0.004)
                 ok = send_packet(self._transport, resp, verbose=self._verbose)
+                bulk = self.git_service.pop_pending_bulk()
+                if ok and bulk is not None:
+                    mode, bsid = bulk
+                    if mode == "get":
+                        self.git_service.run_bulk_get(
+                            self._transport, bsid, verbose=self._verbose
+                        )
+                    elif mode == "put":
+                        self.git_service.run_bulk_put(
+                            self._transport, bsid, verbose=self._verbose
+                        )
             except AttributeError:
                 if self._stop_evt.is_set():
                     break
