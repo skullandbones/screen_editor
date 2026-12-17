@@ -95,7 +95,7 @@ WT_CCP_UPPER = 0x04
 WT_FORCE = 0x01
 DEFAULT_MAX_WORKTREES = 16
 
-MAX_CHUNK_BYTES = 108
+MAX_CHUNK_BYTES = 220
 MAX_OUT_BYTES = 32768
 MAX_BODY_BYTES = 8192
 MAX_CLONE_URL_BYTES = 512
@@ -520,6 +520,7 @@ class _ClientGitState:
     fast_plain: bool = False
     fast_plain_sess: int = 0
     encrypt_cfg: int = 0
+    meta_cache: Dict[int, Tuple[bytes, bool]] = field(default_factory=dict)
 
 
 class CpnetGitService:
@@ -2041,25 +2042,31 @@ class CpnetGitService:
             else ""
         )
         cur_du = normalize_drive_du(raw_du) or ""
+        st = self._get_client(sid)
         if cur_du:
-            self._get_client(sid).cur_du = cur_du
-        if which == 0:
-            enc_v = self._get_client(sid).encrypt_cfg
-            blob, has_col = self.synthesize_hybrid_config(
-                active_tag, cur_du, encrypt_cfg=enc_v
-            )
-        elif which == 1:
-            blob, has_col = self.synthesize_files_manifest(cur_du)
-        elif which == 2:
-            blob, has_col = self.synthesize_collision_report(cur_du)
+            st.cur_du = cur_du
+        if offset == 0 or which not in st.meta_cache:
+            if which == 0:
+                blob, has_col = self.synthesize_hybrid_config(
+                    active_tag, cur_du, encrypt_cfg=st.encrypt_cfg
+                )
+            elif which == 1:
+                blob, has_col = self.synthesize_files_manifest(cur_du)
+            elif which == 2:
+                blob, has_col = self.synthesize_collision_report(cur_du)
+            else:
+                return bytes([GIT_ERR_BAD_CMD])
+            st.meta_cache[which] = (blob, has_col)
         else:
-            return bytes([GIT_ERR_BAD_CMD])
+            blob, has_col = st.meta_cache[which]
 
         total = len(blob)
         chunk = blob[offset:offset + MAX_CHUNK_BYTES]
         flags = 0
         if offset + len(chunk) < total:
             flags |= FLAG_MORE_DATA
+        else:
+            st.meta_cache.pop(which, None)
         if has_col:
             flags |= FLAG_HAS_COLLISIONS
         return bytes([GIT_OK, flags]) + struct.pack("<H", total) + chunk
