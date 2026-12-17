@@ -66,6 +66,7 @@ plugins/ver_gen/
 # Emulator transient files and local configurations
 *.idx
 *.CFG
+!src/SECLNK.CFG
 *.bmp
 
 

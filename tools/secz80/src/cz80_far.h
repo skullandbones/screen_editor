@@ -32,6 +32,9 @@ void cz_far_print_probe(const char *tool, const CzFarInfo *info,
                         unsigned int far_cap, unsigned char plan_banks);
 void cz_far_print_activate(const char *tool, const CzFarInfo *info,
                            unsigned char desc_bnks, unsigned char name_bnks);
+int  cz_far_rw(const CzFarInfo *info, unsigned char bank_idx,
+               unsigned int far_off, void *buf, unsigned int len,
+               unsigned char is_wr);
 int  cz_far_write(const CzFarInfo *info, unsigned char bank_idx,
                   unsigned int far_off, const void *src, unsigned int len);
 int  cz_far_read(const CzFarInfo *info, unsigned char bank_idx,

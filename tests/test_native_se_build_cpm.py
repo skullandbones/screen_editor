@@ -472,7 +472,7 @@ def main():
                 return 1
             time.sleep(0.2)
             os.write(fd, b"a")
-            out_oab = read_until(fd, b"CP/M Native", timeout=15.0)
+            out_oab = read_until(fd, b"CP/M Native)", timeout=15.0)
             if b"version 1.5.x (CP/M Native)" not in out_oab:
                 print(f"[-] Step 8: SEOFF.COM About fallback mismatch. "
                       f"Buffer: {repr(out_oab[-400:])}", flush=True)

@@ -227,9 +227,10 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-FSYNTAX-ONLY` | Run front-end checks and warnings without codegen |
 | `-FDIAG FILE` | Export machine-readable diagnostics for `SE.COM` modals |
 | `-C99` / `-std=c99` | Strict C99-Lite mode (missing builtin header = error) |
-| `-MAUTO` / `-MFAR` / `-MTPA` | `SEZAS` Far-RAM policy (default `-MAUTO`) |
-| `-MBANKS N` | Cap `SEZAS` Far-RAM usage to `N` 32 KB banks (`>= 2`) |
+| `-MAUTO` / `-MFAR` / `-MTPA` | Far-RAM policy (6 tools, default `-MAUTO`) |
+| `-MBANKS N` | Cap Far-RAM usage to `N` 32 KB banks (`>= 2`) |
 | `-MMAP` | Probe RomWBW HBIOS Far RAM, print telemetry, exit `0` |
+| `@FILE` (`SEZLD`) | Expand linker response file (e.g. `@SECLNK.CFG`) |
 | `-O FILE` / `-o file` | Output filename (default: first input stem + `.COM`) |
 
 ### 4.1.1 Native `SE.COM` Assembly on SC131 / RC2014 (`SEZAS.COM` & Far RAM)
@@ -258,6 +259,38 @@ bank is accessed.
   `HAL_CON.ASM`) plus tracked `src/SE_VER.INC` and `src/BUILDSE.SUB`, then run
   `SUBMIT BUILDSE`. `SEZAS.COM` automatically resolves the offline aliases and
   `SE_VER.INC`.
+
+### 4.1.2 Native `SEC.COM` Compilation on SC131 / RC2014 (`SECZ80` & Far RAM)
+
+All six pipeline tools (`SEZCPP`, `SEZP1`, `SEZCG`, `SEZOPT`, `SEZAS`, `SEZLD`)
+support RomWBW HBIOS Far-RAM auto-detection (`-MAUTO` default, `-MFAR`,
+`-MTPA`, `-MBANKS N`, `-MMAP`) while preserving HBIOS (`0x80`), the `MD0:` RAM
+drive (`< app_first`), and TPA (`>= tpa_bank`). Pre-use memory telemetry is
+printed before any Far-RAM bank is accessed.
+
+- With `GIT.COM` (100% SHA-256 bit-for-bit parity with Linux `SEC_CZ80.COM`):
+  ```text
+  J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+  Repo URL: <repository URL>
+  J>SUBMIT BUILDSEC
+  J>SECNEW
+  ```
+  Ensure the `SECZ80` binaries (`SEZCPP`, `SEZP1`, `SEZCG`, `SEZOPT`, `SEZAS`,
+  `SEZLD`), standard headers (`STDIO.H`..`STDDEF.H`), and runtime libraries
+  (`CRT0.OBJ`, `SECTRM.OBJ`, `LIBC.LIB`) are available on the build drive (or
+  `A:`). `src/BUILDSEC.SUB` compiles all 17 C modules through shared scratch
+  files (`T.I`, `T.IR`, `T.S0`, `T.ASM`, ~90 KB peak temp space, <2 KB `.SUB`
+  for CP/M 2.2 `SUBMIT.COM`) and links via `SEZLD -M -O SECNEW.COM @SECLNK.CFG`,
+  preserving any installed `SEC.COM`.
+- Without `GIT.COM` (offline XMODEM / SD card transfer): copy the 17 C sources
+  (naming the four HAL files either `HAL_CON.C`, `HAL_KBD.C`, `HAL_MEM.C`,
+  `HAL_STOR.C` or `HAL_CPM_.C`, `HAL_CP_1.C`, `HAL_CP_2.C`, `HAL_CP_3.C`),
+  the 14 headers from `src/include/`, `src/BUILDSEC.SUB`, and `src/SECLNK.CFG`
+  alongside the `SECZ80` tools and libraries (`CRT0.OBJ`, `SECTRM.OBJ`,
+  `LIBC.LIB`), then run `SUBMIT BUILDSEC`. `SEZCPP.COM` resolves both HAL
+  naming conventions and 8.3 header basenames automatically. To rebuild
+  `SECTRM.OBJ` from source on CP/M, assemble `tools/secz80/sec_hal_tramp.asm`
+  as `SEZAS -O SECTRM.OBJ SECTRM.ASM`.
 
 ### 4.2 Multi-File Build & Custom Library Example
 

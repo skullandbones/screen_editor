@@ -24,6 +24,7 @@ static unsigned char s_ug_unsig = 0;
 static char          s_ug_str[MAX_IDENT];
 
 static Macro         s_macros[MAX_MACROS];
+static char          s_mexp[MAX_IDENT];
 static unsigned int  s_macro_count = 0;
 
 static const char   *s_exp_ptr = 0;
@@ -93,7 +94,8 @@ static Macro *macro_find(const char *name) P1_FAST
 {
     unsigned int i;
     for (i = 0; i < s_macro_count; i++) {
-        if (s_macros[i].active && cz_b_strcmp(s_macros[i].name, name) == 0) {
+        if (s_macros[i].active &&
+            cz_b_strcmp(p1_str_get(s_macros[i].name_off), name) == 0) {
             return &s_macros[i];
         }
     }
@@ -110,9 +112,9 @@ static void macro_define(const char *name, const char *val) P1_CALLEE
             return;
         }
         m = &s_macros[s_macro_count++];
-        m->name = name_intern(name);
+        m->name_off = p1_str_add(name);
     }
-    m->val = name_intern(val);
+    m->val_off = p1_str_add(val);
     m->active = 1;
 }
 
@@ -507,10 +509,14 @@ void lex_next(void)
             if (!s_exp_ptr) {
                 m = macro_find(g_tok_str);
                 if (m) {
-                    if (m->val[0]) {
-                        s_saved_ch = s_cur_ch;
-                        s_exp_ptr = m->val;
-                        next_ch();
+                    if (m->val_off) {
+                        cz_b_strcpy(s_mexp, p1_str_get(m->val_off),
+                                    sizeof(s_mexp));
+                        if (s_mexp[0]) {
+                            s_saved_ch = s_cur_ch;
+                            s_exp_ptr = s_mexp;
+                            next_ch();
+                        }
                     }
                     continue;
                 }

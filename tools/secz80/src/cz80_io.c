@@ -336,6 +336,12 @@ void io_abort_submit(void)
     bdos(19, (unsigned int)fcb);
 }
 
+void cz_con_putc(char c) CZ_IO_FAST
+{
+    if (c == '\n') bdos(2, '\r');
+    bdos(2, (unsigned int)(unsigned char)c);
+}
+
 #else /* Host Linux / POSIX build */
 
 #include <stdio.h>
@@ -499,9 +505,34 @@ void io_abort_submit(void)
 {
 }
 
+void cz_con_putc(char c) CZ_IO_FAST
+{
+    putchar((unsigned char)c);
+}
+
 #endif /* __CPM__ */
 
 /* Common formatted output and string utilities */
+void cz_con_puts(const char *s) CZ_IO_FAST
+{
+    while (*s) cz_con_putc(*s++);
+}
+
+void cz_con_udec(unsigned int v) CZ_IO_FAST
+{
+    char buf[8];
+    unsigned int n = 0;
+    if (v == 0) {
+        cz_con_putc('0');
+        return;
+    }
+    while (v > 0) {
+        buf[n++] = (char)('0' + (v % 10U));
+        v /= 10U;
+    }
+    while (n > 0) cz_con_putc(buf[--n]);
+}
+
 void io_puts(const char *s)
 {
     while (*s) {
