@@ -2979,6 +2979,22 @@ class CpnetGitService:
                 and post_map != st.local_hashes
             ):
                 mutated = True
+            if (
+                not mutated
+                and exit_rc == 0
+                and tag == CPMTOOLS_TAG
+                and not allow_tools
+                and argv[0] in ("checkout", "switch", "restore", "reset",
+                                "pull", "merge")
+            ):
+                all_post, _ = self._disk_eligible_map(cfg, allow_tools=True)
+                for fn, hpair in all_post.items():
+                    if not is_protected_tool_file(fn):
+                        continue
+                    loc = st.prot_local_hashes.get(fn)
+                    if loc is None or loc != hpair:
+                        mutated = True
+                        break
             if mutated:
                 out_flags |= FLAG_EXEC_MUTATED
             collisions = self.detect_collisions(

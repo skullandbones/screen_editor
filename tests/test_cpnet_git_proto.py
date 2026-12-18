@@ -1690,6 +1690,11 @@ def run_tests() -> bool:
         subprocess.run(
             ["git", "add", "GIT.COM", "SE.COM"], cwd=trepo, check=True
         )
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=t@t.local",
+             "commit", "-m", "step19"], cwd=trepo,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+        )
 
         # Send matching SE.COM hash + stale GIT.COM hash WITHOUT --TOOLS
         e_se = name_to_fcb11("SE.COM") + struct.pack(
@@ -1716,6 +1721,22 @@ def run_tests() -> bool:
         ):
             print(f"[-] Step 19: Expected GIT.COM from kind=3: {r_p19!r}",
                   flush=True)
+            return False
+
+        # Exec 'reset --hard' WITHOUT --TOOLS must still set FLAG_EXEC_MUTATED
+        # so DO_POST_SYNC runs and prints pending (--TOOLS) hints.
+        r_rst19 = git_srv.handle_payload(
+            sid, FNC_GIT_EXEC,
+            bytes([sess9, 1, 0x04, 8]) + b"CPMTOOLS" + b"RESET --HARD",
+        )
+        if (
+            len(r_rst19) < 3
+            or r_rst19[0] != GIT_OK
+            or r_rst19[1] != 0
+            or not (r_rst19[2] & FLAG_EXEC_MUTATED)
+        ):
+            print(f"[-] Step 19: RESET --HARD without --TOOLS missed "
+                  f"FLAG_EXEC_MUTATED: {r_rst19!r}", flush=True)
             return False
 
         # With --TOOLS: n_prot_pending == 0 and GIT.COM is in plan_download

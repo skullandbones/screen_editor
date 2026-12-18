@@ -7625,7 +7625,7 @@ DPOS_DEL:
 	; 2. Safely erase deleted tracked files (kind=2)
 	LD	A,(PLAN_N_DEL)
 	OR	A
-	JR	Z,DPOS_META
+	JR	Z,DPOS_PROT
 	LD	B,A
 	LD	C,0
 DPOS_DL_LP:
