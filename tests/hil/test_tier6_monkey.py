@@ -98,6 +98,22 @@ def choose_monkey_action(rng: random.Random):
     return (name, seq, 0.20)
 
 
+def _wait_editor_status(ser: SerialDriver, timeout: float = 15.0) -> tuple:
+    """Wait for SE.COM editor status bar (normal or active block mode)."""
+    markers = (b"^K: Editor keys", b"| Sel: ", b"^K: Block menu")
+    deadline = time.time() + timeout
+    buf = b""
+    while time.time() < deadline:
+        chunk = ser.read_all()
+        if chunk:
+            buf += chunk
+            if any(m in buf for m in markers):
+                return buf, True
+        time.sleep(0.05)
+    ok = any(m in buf for m in markers)
+    return buf, ok
+
+
 def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
     """Invokes DIFF.PRL via Ctrl+P, fuzzes navigation, and returns to editor."""
     ser.drain(0.35)
@@ -143,11 +159,14 @@ def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
 
     ser.drain(0.3)
     ser.write(b"q")
-    out_ret = ser.read_until(b"^K: Editor keys", timeout=15.0)
-    if b"^K: Editor keys" not in out_ret and b"Save" in out_ret:
+    out_ret, ok = _wait_editor_status(ser, timeout=15.0)
+    if not ok and b"Save" in out_ret:
         ser.write(b"n")
-        out_ret = ser.read_until(b"^K: Editor keys", timeout=10.0)
-    return b"^K: Editor keys" in out_ret
+        out_ret, ok = _wait_editor_status(ser, timeout=10.0)
+    if not ok:
+        print(f"[-] [DIFF-Cycle] Editor status missing on exit. "
+              f"Buffer: {repr(out_ret[-250:])}", flush=True)
+    return ok
 
 
 def _find_plugin_slot(menu_bytes: bytes, name: bytes) -> bytes:
@@ -266,8 +285,11 @@ def exercise_z80asm_plugin_cycle(
         ser.drain(0.3)
         return False
 
-    out_ret = ser.read_until(b"^K: Editor keys", timeout=15.0)
-    return b"^K: Editor keys" in out_ret
+    out_ret, ok = _wait_editor_status(ser, timeout=15.0)
+    if not ok:
+        print(f"[-] [Z80ASM-Cycle] Editor status missing on exit. "
+              f"Buffer: {repr(out_ret[-250:])}", flush=True)
+    return ok
 
 
 def run_tier6_monkey_test(

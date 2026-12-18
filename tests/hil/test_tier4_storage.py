@@ -88,7 +88,9 @@ def receive_file_xmodem(deployer: XModemDeployer, cpm_filename: str,
 
     cmd = f"{deployer.xm_drive}XM S {cpm_filename}\r".encode("ascii")
     deployer.serial.reset_buffers()
-    deployer.serial.write(cmd)
+    for byte in cmd:
+        deployer.serial.write(bytes([byte]))
+        time.sleep(0.02)
 
     # Wait for banner up to 'To cancel: ...\r\n'
     t0 = time.time()
