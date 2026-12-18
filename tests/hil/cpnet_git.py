@@ -3301,7 +3301,7 @@ class CpnetGitService:
                 return bytes([GIT_ERR_BAD_CMD])
             subdir_raw = data[pos:pos + slen].decode("ascii", errors="ignore")
             pos += slen
-            drive_du = ""
+            drive_du = st.cur_du
             max_file_kb = DEFAULT_MAX_FILE_KB
             if pos < len(data):
                 dlen = data[pos]
@@ -3310,14 +3310,15 @@ class CpnetGitService:
                     return bytes([GIT_ERR_BAD_CMD])
                 raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
                 pos += dlen
-                norm_du = normalize_drive_du(raw_du)
-                if norm_du is None:
-                    st.out_buf = (
-                        b"Error: invalid --DRIVE value "
-                        b"(use e.g. J0:, J1:, or ANY).\r\n"
-                    )
-                    return bytes([GIT_ERR_BAD_CMD])
-                drive_du = norm_du
+                if raw_du.strip():
+                    norm_du = normalize_drive_du(raw_du)
+                    if norm_du is None:
+                        st.out_buf = (
+                            b"Error: invalid --DRIVE value "
+                            b"(use e.g. J0:, J1:, or ANY).\r\n"
+                        )
+                        return bytes([GIT_ERR_BAD_CMD])
+                    drive_du = norm_du
             if pos + 2 <= len(data):
                 raw_mkb = data[pos] | (data[pos + 1] << 8)
                 pos += 2
@@ -3826,8 +3827,11 @@ class CpnetGitService:
                 file_map, n_skipped = self._resolve_repo_files(cfg)
                 n_mapped = len(file_map)
             mode_lbl = "MAP" if map_names else "STRICT-8.3"
+            bind_lbl = (
+                f"bound to {job.drive}" if job.drive else "unbound (ANY)"
+            )
             summary = (
-                f"Cloned {job.url} -> [{job.tag}] ({mode_lbl}): "
+                f"Cloned {job.url} -> [{job.tag}] ({mode_lbl}, {bind_lbl}): "
                 f"{n_mapped} files ready, {n_skipped} skipped.\r\n"
             )
             with job.lock:

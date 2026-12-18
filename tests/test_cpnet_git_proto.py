@@ -1500,8 +1500,52 @@ def run_tests() -> bool:
         git_srv.handle_payload(
             sid, FNC_GIT_CLONE, bytes([sess9, 3, jid17])
         )
-        print("[+] Step 17: FNC_GIT_CLONE --DRIVE J0: + --MAX-KB 0 verified.",
-              flush=True)
+        # Verify omitted/empty drive defaults to client's st.cur_du
+        st17 = git_srv._get_client(sid)
+        prev_du = st17.cur_du
+        st17.cur_du = "K3:"
+        git_srv.handle_payload(
+            sid, FNC_GIT_CLONE, bytes([sess9, 0, 0x01]) + url17
+        )
+        c_def = (
+            bytes([sess9, 1, CLONE_MAP_NAMES, 1, 5])
+            + b"DEF17"
+            + bytes([0, 0, 0])
+        )
+        r_def = git_srv.handle_payload(sid, FNC_GIT_CLONE, c_def)
+        jid_def = r_def[1] if len(r_def) >= 2 else 0
+        job_def = st17.clone_jobs.get(jid_def)
+        if not r_def or r_def[0] != GIT_OK or not job_def or (
+            job_def.drive != "K3:"
+        ):
+            print(f"[-] Step 17: Default cur_du bind failed: "
+                  f"drive={getattr(job_def, 'drive', None)!r}", flush=True)
+            st17.cur_du = prev_du
+            return False
+        git_srv.handle_payload(sid, FNC_GIT_CLONE, bytes([sess9, 3, jid_def]))
+        # Verify explicit --DRIVE ANY overrides st.cur_du to unbound ("")
+        git_srv.handle_payload(
+            sid, FNC_GIT_CLONE, bytes([sess9, 0, 0x01]) + url17
+        )
+        c_any = (
+            bytes([sess9, 1, CLONE_MAP_NAMES, 1, 5])
+            + b"ANY17"
+            + bytes([0, 0, 3])
+            + b"ANY"
+        )
+        r_any = git_srv.handle_payload(sid, FNC_GIT_CLONE, c_any)
+        jid_any = r_any[1] if len(r_any) >= 2 else 0
+        job_any = st17.clone_jobs.get(jid_any)
+        st17.cur_du = prev_du
+        if not r_any or r_any[0] != GIT_OK or not job_any or (
+            job_any.drive != ""
+        ):
+            print(f"[-] Step 17: --DRIVE ANY override failed: "
+                  f"drive={getattr(job_any, 'drive', None)!r}", flush=True)
+            return False
+        git_srv.handle_payload(sid, FNC_GIT_CLONE, bytes([sess9, 3, jid_any]))
+        print("[+] Step 17: FNC_GIT_CLONE drive default/ANY + --MAX-KB 0 "
+              "verified.", flush=True)
 
         # ---- Step 18: 2KB Native Bulk-Block GET & PUT + NAK Retry ----
         print("[*] Step 18: Testing 2KB BULK_GET / BULK_PUT & NAK retry...",
