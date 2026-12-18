@@ -12759,16 +12759,16 @@ MSG_EXEC_ERR:	DB	"Error: Git command rejected by host.",0DH,0AH,0
 MSG_INIT_OK:	DB	"Repository initialized; syncing CONFIG.GIT...",0DH,0AH,0
 MSG_INIT_ERR:	DB	"Error: GIT INIT failed on host.",0DH,0AH,0
 MSG_SYNC_OK:	DB	"CP/NET-GIT sync complete.",0DH,0AH,0
-MSG_SYNC_UPD:	DB	"[SYNC] Updated ",0
-MSG_SYNC_UP:	DB	"[SYNC] Uploaded ",0
-MSG_SYNC_PROT:	DB	"[SYNC] Pending (needs --TOOLS): ",0
+MSG_SYNC_UPD:	DB	"[SYNC] Host -> CP/M: Updated ",0
+MSG_SYNC_UP:	DB	"[SYNC] CP/M -> Host: Uploaded ",0
+MSG_SYNC_PROT:	DB	"[SYNC] Host -> CP/M pending (--TOOLS): ",0
 MSG_SYNC_THINT:	DB	"[SYNC] Hint: run GIT --TOOLS SYNC (or PULL)."
 		DB	0DH,0AH,0
-MSG_SYNC_DEL:	DB	"[SYNC] Deleted ",0
-MSG_SYNC_CRC:	DB	"[SYNC] CRC32 mismatch: ",0
-MSG_SYNC_DNFAIL:DB	"[SYNC] Download failed: ",0
-MSG_SYNC_UPFAIL:DB	"[SYNC] Upload failed: ",0
-MSG_BULK_FB:	DB	"[SYNC] Bulk fallback (legacy): ",0
+MSG_SYNC_DEL:	DB	"[SYNC] CP/M: Deleted ",0
+MSG_SYNC_CRC:	DB	"[SYNC] Host -> CP/M CRC32 mismatch: ",0
+MSG_SYNC_DNFAIL:DB	"[SYNC] Host -> CP/M failed: ",0
+MSG_SYNC_UPFAIL:DB	"[SYNC] CP/M -> Host failed: ",0
+MSG_BULK_FB:	DB	"[SYNC] Host -> CP/M bulk fallback (legacy): ",0
 MSG_SYNC_ABRT:	DB	" (aborted)",0DH,0AH,0
 MSG_USER_ABORT:	DB	"Aborted (^C).",0DH,0AH,0
 MSG_BIND_USE:	DB	"Usage: GIT BIND [<TAG>] [<DU>|ANY]",0DH,0AH,0
