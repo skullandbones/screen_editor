@@ -33,6 +33,7 @@ GREP.COM searches text files on CP/M 2.2/3.0 and RomWBW (SC131 / RC2014):
     -r              Recurse subdirectories (FAT U0..U7 & CP/NET)
     -a              Scan binary files (sanitizing control/NUL bytes)
     -H / -h         Always / never print filename prefix
+    -T              Align matched text to col 24 (8-col tab fallback)
     -q              Quiet mode (print match summary only)
     -d <LIST>       CP/M drives: A,C | A-D | ALL
     -u <LIST>       CP/M user areas: 0,1 | 0-15 | ALL
@@ -44,7 +45,7 @@ GREP.COM searches text files on CP/M 2.2/3.0 and RomWBW (SC131 / RC2014):
 
 3. TARGET EXAMPLES
 ------------------
-  C>GREP -N CALL *.ASM                  Search current drive/user
+  C>GREP -N -T CALL *.ASM               Aligned <file>:<line>: col 24
   C>GREP -N -U 0-15 TODO *.TXT          Scan all user areas 0..15
   C>GREP -D A,C -U ALL ERROR *.LOG      Scan drives A: and C:, all users
   C>GREP -N VERSION U2:/*.TXT           Scan SD card FAT root (SC131 U2)
@@ -56,11 +57,13 @@ GREP.COM searches text files on CP/M 2.2/3.0 and RomWBW (SC131 / RC2014):
 ------------------------------------
   CP/M CCP uppercases CLI arguments; interactive mode reads BDOS 6 raw
   input so mixed-case and lowercase patterns match case-sensitively by
-  default (pass -i for case-insensitive searches).
+  default (pass -i for case-insensitive searches). Interactive mode also
+  shows <filename>:<line>: padded to column 24 (8-col tab fallback) by
+  default; toggle via 'align off' / 'align on'.
 
   Line editing : Left/Right, Home/End, BS/Del, Ctrl+A/E/B/F/D/K/U
   History      : Up/Down (Ctrl+P/N), 'history', '!N', '!!'
   Abort        : ESC or Ctrl+C cancels active scan or pager
   REPL commands: drives, fat [0-7], net [1-7], cd <DU>, unit [1-7],
-                 pager [on|off], ver, help, quit / exit / blank Enter
+                 pager [on|off], align [on|off], ver, help, quit / ESC
 ==============================================================================

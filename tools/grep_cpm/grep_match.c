@@ -276,6 +276,9 @@ void grep_stream_begin(GrepOpts *o, const char *label)
 
 static void emit_line_match(GrepOpts *o)
 {
+    u16 col = 0;
+    u16 target;
+
     s_fmatch++;
     o->total_matches++;
     if (o->quiet || o->count_only) {
@@ -291,10 +294,18 @@ static void emit_line_match(GrepOpts *o)
     if (o->show_hdr) {
         con_puts(s_label);
         con_putc(':');
+        col = (u16)(col + str_len(s_label) + 1U);
     }
     if (o->linenum) {
-        con_put_u32(s_lnum);
+        col = (u16)(col + (u16)con_put_u32(s_lnum) + 1U);
         con_putc(':');
+    }
+    if (o->align && col > 0) {
+        target = (col < 24U) ? 24U : (u16)((col + 8U) & ~7U);
+        while (col < target) {
+            con_putc(' ');
+            col++;
+        }
     }
     s_lbuf[s_llen] = 0;
     con_putln(s_lbuf);

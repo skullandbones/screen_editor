@@ -50,6 +50,7 @@ typedef struct {
     u8   recursive;      /* -r: recurse subdirectories (FAT / CP/NET) */
     u8   quiet;          /* -q: suppress match output */
     u8   text_all;       /* -a: scan binary files too */
+    u8   align;          /* -T: pad <file>:<line>: to col 24 / 8-col tab */
     u8   force_hdr;      /* 0=auto, 1=always (-H), 2=never (-h) */
     u8   show_hdr;       /* Computed per command (multi-file vs single) */
     u8   net_unit;       /* HBIOS Char Unit for CP/NET (1..7, default 1) */
@@ -95,7 +96,7 @@ void con_putc(char c);
 void con_puts(const char *s);
 void con_putln(const char *s);
 void con_put_u16(u16 v);
-void con_put_u32(u32 v);
+u8   con_put_u32(u32 v);
 void con_pager_reset(void);
 u8   con_check_abort(void);
 u8   con_getkey(void);

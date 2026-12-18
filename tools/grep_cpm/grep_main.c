@@ -8,6 +8,7 @@
 #define MAX_ARGS 24
 
 static u8  s_net_unit = 1;
+static u8  s_repl_align = 1;
 static u8  s_orig_drv;
 static u8  s_orig_usr;
 static char s_cmdline[GREP_CMD_MAX];
@@ -29,6 +30,7 @@ static void print_usage(u8 is_repl)
     con_putln("  -v  Invert match   -c  Count only        -l  Filenames only");
     con_putln("  -r  Recursive (FAT & CP/NET subdirs)     -a  Scan binaries");
     con_putln("  -H/-h Force/hide filename header         -q  Quiet");
+    con_putln("  -T  Align text to col 24 (8-col tab fallback; default in REPL)");
     con_putln("  -d <A,C|A-D|ALL>  CP/M drives            -u <0,1|0-15|ALL> Users");
     con_putln("  -unit <1-7>       CP/NET HBIOS Char Unit (default 1)");
     con_putln("  -I  Interactive mode   -V  Version       --help  This help");
@@ -39,7 +41,7 @@ static void print_usage(u8 is_repl)
     if (is_repl) {
         con_putln("REPL Commands:");
         con_putln("  drives | fat [0-7] | net [1-7] | cd <DU> | unit [1-7]");
-        con_putln("  history | !N | !! | pager [on|off] | ver | help | quit");
+        con_putln("  history | !N | !! | pager [on|off] | align [on|off] | help | quit");
     }
 }
 
@@ -234,13 +236,14 @@ static void init_opts(GrepOpts *o, u8 from_ccp)
     o->pat[0] = 0;
     o->fixed = 0;
     o->icase = from_ccp ? 1 : 0;
-    o->linenum = 0;
+    o->linenum = from_ccp ? 0 : s_repl_align;
     o->invert = 0;
     o->count_only = 0;
     o->files_only = 0;
     o->recursive = 0;
     o->quiet = 0;
     o->text_all = 0;
+    o->align = from_ccp ? 0 : s_repl_align;
     o->force_hdr = 0;
     o->show_hdr = 0;
     o->net_unit = s_net_unit;
@@ -350,6 +353,8 @@ static void exec_grep_args(u8 argc, char **argv, u8 from_ccp)
                     o.quiet = 1;
                 } else if (f == 'a' || f == 'A') {
                     o.text_all = 1;
+                } else if (f == 'T' || f == 't') {
+                    o.align = 1;
                 } else if (f == 'H') {
                     o.force_hdr = 1;
                 } else if (f == 'h') {
@@ -398,7 +403,8 @@ static void exec_grep_args(u8 argc, char **argv, u8 from_ccp)
         o.show_hdr = 1;
     } else if (o.force_hdr == 2) {
         o.show_hdr = 0;
-    } else if (ntargets > 1 || o.drv_mask || o.usr_mask || o.recursive) {
+    } else if ((!from_ccp && s_repl_align) || ntargets > 1 || o.drv_mask
+               || o.usr_mask || o.recursive) {
         o.show_hdr = 1;
     } else if (has_wild(targets[0]) || is_fat_spec(targets[0])
                || is_net_spec(targets[0])) {
@@ -595,6 +601,16 @@ static void run_interactive(void)
             }
             con_puts("Pager: ");
             con_putln(g_pager_enabled ? "ON" : "OFF");
+            continue;
+        }
+        if (str_ieq(s_argv[0], "align")) {
+            if (argc > 1 && str_ieq(s_argv[1], "on")) {
+                s_repl_align = 1;
+            } else if (argc > 1 && str_ieq(s_argv[1], "off")) {
+                s_repl_align = 0;
+            }
+            con_puts("Align (<file>:<line>: col 24): ");
+            con_putln(s_repl_align ? "ON" : "OFF");
             continue;
         }
         if (str_ieq(s_argv[0], "unit")) {

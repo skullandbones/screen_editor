@@ -138,21 +138,24 @@ void con_put_u16(u16 v)
     }
 }
 
-void con_put_u32(u32 v)
+u8 con_put_u32(u32 v)
 {
     char tmp[11];
     u8 n = 0;
+    u8 len;
     if (v == 0) {
         con_putc('0');
-        return;
+        return 1;
     }
     while (v > 0 && n < 10) {
         tmp[n++] = (char)('0' + (u8)(v % 10UL));
         v /= 10UL;
     }
+    len = n;
     while (n > 0) {
         con_putc(tmp[--n]);
     }
+    return len;
 }
 
 u8 con_check_abort(void)
