@@ -284,11 +284,13 @@ J>SUBMIT BLDPLG2        ; Batch 2 of 2 (11 plugins)
 ### Standalone CP/M Text Search Utility (`GREP.COM`)
 
 Build `GREP.COM` (`make grep-com`) for multi-backend text search on CP/M 2.2/3.0
-and RomWBW SC131/RC2014 (`CCP` preserved, `+1,831 B` headroom below `0xD000`):
+and RomWBW SC131/RC2014 (`CCP` preserved, `+1,331 B` headroom below `0xD000`):
 
 - **Interactive `grep>` REPL** (`GREP` or `GREP -I`): case-preserving BDOS 6
   line editor (arrows, Home/End, 16-entry Up/Down history, `!N`/`!!`), 22-line
-  `--More--` pager, and `drives` / `fat` / `net` / `cd` / `unit` helpers.
+  `--More--` pager, default `<filename>:<line>:` 24-column text alignment
+  (`align on|off`, also available in batch CLI via `-T`), and `drives` / `fat` /
+  `net` / `cd` / `unit` helpers.
 - **Unified targets**: CP/M drives and user areas (`-d A,C`, `-u 0-15`,
   `C0-1:*.TXT`), RomWBW HBIOS FAT12/16/32 SD/CF units (`U2:/*.TXT`,
   `U4:/DOCS/*.MD` with `-r` recursion and LFN), and direct clean-room CP/NET
