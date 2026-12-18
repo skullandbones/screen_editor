@@ -336,80 +336,126 @@ def run_step_6_cpm_emulator_pm_ver():
             subprocess.run(["cp", "--sparse=always", golden, img], check=True)
             os.chmod(img, 0o644)
 
-    if not (emu and rom and os.path.isfile(img)):
-        print("[-] Step 6: Missing emulator, ROM, or workspace disk image. "
+    if not (emu and rom and os.path.isfile(img) and cpmcp and cpmrm):
+        print("[-] Step 6: Missing emulator, ROM, cpmtools, or disk image. "
               f"Buffer: {repr((emu, rom, img))}", flush=True)
         return False
 
-    if cpmcp and cpmrm:
+    reg = pv.load_registry(pv.DEFAULT_REGISTRY)["cpm"]
+    asm_ver = reg["ASMCONV"]["version"].encode("ascii")
+    wcnt_ver = reg["WORDCNT"]["version"].encode("ascii")
+    rot_ver = reg["ROT13"]["version"].encode("ascii")
+
+    out_dyn = b""
+    out_pm = b""
+    with tempfile.TemporaryDirectory(prefix="pv_cpm_") as tmp:
+        tmp_img = os.path.join(tmp, "hd1k_pv.img")
+        subprocess.run(["cp", "--sparse=always", img, tmp_img], check=True)
+        os.chmod(tmp_img, 0o644)
+
         env = dict(os.environ)
         if diskdefs and "DISKDEFS" not in env:
             env["DISKDEFS"] = diskdefs
-        for fname in ("SE.COM", "PLUGIN.PRL", "ASMCONV.PRL"):
+        for fname in (
+            "SE.COM", "PLUGIN.PRL", "ASMCONV.PRL", "WORDCNT.OVL", "ROT13.PRL"
+        ):
             src = (
                 os.path.join(REPO_ROOT, fname)
                 if fname == "SE.COM"
                 else os.path.join(REPO_ROOT, "plugins", fname)
             )
             subprocess.run(
-                [cpmrm, "-f", "wbw_hd1k_0", img, f"0:{fname}"],
+                [cpmrm, "-f", "wbw_hd1k_0", tmp_img, f"0:{fname}"],
                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 check=False,
             )
             subprocess.run(
-                [cpmcp, "-f", "wbw_hd1k_0", img, src, f"0:{fname}"],
+                [cpmcp, "-f", "wbw_hd1k_0", tmp_img, src, f"0:{fname}"],
                 env=env, check=True,
             )
 
-    reg = pv.load_registry(pv.DEFAULT_REGISTRY)["cpm"]
-    asm_ver = reg["ASMCONV"]["version"].encode("ascii")
+        cfg_p = os.path.join(tmp, "PLUGIN.CFG")
+        cfg_raw = (
+            b"SLOT0=ASMCONV.PRL,DYNAMIC\r\n"
+            b"SLOT1=WORDCNT.OVL,DYNAMIC\r\n"
+            b"SLOT2=ROT13.PRL,RESIDENT\r\n"
+        )
+        cfg_pad = cfg_raw + b"\x1a" * ((128 - (len(cfg_raw) % 128)) % 128)
+        with open(cfg_p, "wb") as fp:
+            fp.write(cfg_pad)
+        subprocess.run(
+            [cpmrm, "-f", "wbw_hd1k_0", tmp_img, "0:PLUGIN.CFG"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        subprocess.run(
+            [cpmcp, "-f", "wbw_hd1k_0", tmp_img, cfg_p, "0:PLUGIN.CFG"],
+            env=env, check=True,
+        )
 
-    master, slave = pty.openpty()
-    proc = subprocess.Popen(
-        [emu, "-b", "-r", rom, "-1", "-S", img],
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        close_fds=True,
-    )
-    os.close(slave)
-    out_pm = b""
-    try:
-        _ = read_pty(master, duration=8.0, stop_bytes=b"Boot [H=Help]:")
-        time.sleep(0.3)
-        os.write(master, b"c\r")
-        _ = read_pty(master, duration=8.0, stop_bytes=b"B>")
-        time.sleep(0.3)
-        os.write(master, b"c:\r")
-        _ = read_pty(master, duration=6.0, stop_bytes=b"C>")
-        time.sleep(0.3)
-        os.write(master, b"SE\r")
-        _ = read_pty(master, duration=20.0, stop_bytes=b"Col 0")
-        time.sleep(0.4)
-        os.write(master, b"p")
-        _ = read_pty(master, duration=8.0, stop_bytes=b"[Free]")
-        time.sleep(0.3)
-        os.write(master, b"m")
-        out_pm = read_pty(master, duration=8.0, stop_bytes=b"[RESIDENT]")
-        os.write(master, b"\x1b")
-        time.sleep(0.3)
-        os.write(master, b"q")
-        time.sleep(0.3)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        os.close(master)
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            [emu, "-b", "-r", rom, "-1", "-S", tmp_img],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+        try:
+            _ = read_pty(master, duration=8.0, stop_bytes=b"Boot [H=Help]:")
+            time.sleep(0.3)
+            os.write(master, b"c\r")
+            _ = read_pty(master, duration=8.0, stop_bytes=b"B>")
+            time.sleep(0.3)
+            os.write(master, b"c:\r")
+            _ = read_pty(master, duration=6.0, stop_bytes=b"C>")
+            time.sleep(0.3)
+            os.write(master, b"SE\r")
+            _ = read_pty(master, duration=20.0, stop_bytes=b"Col 0")
+            time.sleep(0.4)
+            os.write(master, b"p")
+            out_dyn = read_pty(master, duration=8.0, stop_bytes=b"[ESC]=Exit")
+            time.sleep(0.3)
+            os.write(master, b"m")
+            out_pm = read_pty(master, duration=8.0, stop_bytes=b"[RESIDENT]")
+            os.write(master, b"\x1b")
+            time.sleep(0.3)
+            os.write(master, b"q")
+            time.sleep(0.3)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
 
-    if (b"Slot  Plugin Name  Ver" not in out_pm
-            or b"ASMCONV" not in out_pm
-            or asm_ver not in out_pm):
-        print(f"[-] Step 6: CP/M Plugin Manager did not display ASMCONV "
-              f"{asm_ver!r}. Buffer: {repr(out_pm[-500:])}", flush=True)
+    if (b"Slot  Plugin Name  Ver" not in out_dyn
+            or b"ASMCONV" not in out_dyn
+            or asm_ver not in out_dyn
+            or b"4739B" not in out_dyn
+            or b"FAR (8KB)" not in out_dyn
+            or b"[DYNAMIC]" not in out_dyn
+            or b"WORDCNT" not in out_dyn
+            or wcnt_ver not in out_dyn
+            or b"1417B" not in out_dyn
+            or b"FAR (4KB)" not in out_dyn
+            or b"ROT13" not in out_dyn
+            or rot_ver not in out_dyn
+            or b"TPA (4KB)" not in out_dyn):
+        print("[-] Step 6: Dynamic plugin version/size/mode missing on initial "
+              f"Plugin Manager open. Buffer: {repr(out_dyn[-1200:])}",
+              flush=True)
         return False
 
-    print(f"[+] Step 6: CP/M SE.COM + PLUGIN.PRL rendered Ver column and "
-          f"ASMCONV {asm_ver.decode('ascii')} [RESIDENT].", flush=True)
+    if b"[RESIDENT]" not in out_pm or asm_ver not in out_pm:
+        print(f"[-] Step 6: ASMCONV [RESIDENT] toggle failed. "
+              f"Buffer: {repr(out_pm[-500:])}", flush=True)
+        return False
+
+    print(f"[+] Step 6: CP/M Plugin Manager rendered DYNAMIC versions & sizes "
+          f"(ASMCONV {asm_ver.decode('ascii')} 4739B FAR (8KB) [DYNAMIC], "
+          f"WORDCNT {wcnt_ver.decode('ascii')} 1417B FAR (4KB) [DYNAMIC]) "
+          f"and RESIDENT toggle.", flush=True)
     return True
 
 
