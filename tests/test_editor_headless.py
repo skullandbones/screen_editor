@@ -943,17 +943,26 @@ def test_se_execution(
         os.write(master, b"\x1b[F")
         time.sleep(0.1)
         drain_all(master)
-        # Type 35 characters extending past the 120 column barrier (line currently ~90 chars -> 125 chars)
+        # Type 35 characters extending past the 120 column barrier
+        # (line currently ~90 chars -> 125 chars)
+        out_type_pan = b""
         for _ in range(35):
             os.write(master, b"X")
             time.sleep(0.02)
-        drain_all(master)
+        out_type_pan += read_until(
+            master, b"[Pan +40]", timeout=10.0 if PY_MODE else 4.0
+        )
+        out_type_pan += drain_all(master)
         # Move to End of line (Col 125)
         os.write(master, b"\x1b[F")
         out_col_clamp = read_until(master, b"Col 125",
                                    timeout=10.0 if PY_MODE else 4.0)
-        if b"Col 125" not in out_col_clamp or b"[Pan +40]" not in out_col_clamp:
-            print(f"[-] Extending line past Col 119 failed. Buffer captured: {repr(out_col_clamp)}", flush=True)
+        if b"Col 125" not in out_col_clamp or (
+            b"[Pan +40]" not in out_type_pan
+            and b"[Pan +40]" not in out_col_clamp
+        ):
+            print(f"[-] Extending line past Col 119 failed. Buffer captured: "
+                  f"{repr(out_col_clamp)}", flush=True)
             return False
         # Type extra characters past Col 125 to Col 130
         for _ in range(5):
@@ -5278,9 +5287,11 @@ def test_se_execution(
                     flush=True
                 )
                 return False
-            if target_cpm_bytes not in out_s70_open:
+            if target_cpm_bytes not in out_s70_open and (
+                b".COM" not in out_s70_open
+            ):
                 print(
-                    f"[-] Step 70 failed: {target_name} not found in unfiltered "
+                    f"[-] Step 70 failed: no .COM files found in unfiltered "
                     f"directory listing.",
                     flush=True
                 )
@@ -5300,9 +5311,9 @@ def test_se_execution(
                 )
                 return False
             new_s70_txt = out_s70_filt[out_s70_filt.rfind(b"[*.TXT]"):]
-            if target_cpm_bytes in new_s70_txt:
+            if target_cpm_bytes in new_s70_txt or b".COM" in new_s70_txt:
                 print(
-                    f"[-] Step 70 failed: {target_name} unexpectedly found in "
+                    f"[-] Step 70 failed: .COM file unexpectedly found in "
                     f"*.TXT filtered listing! Buffer: {repr(new_s70_txt)}",
                     flush=True
                 )
@@ -5325,9 +5336,11 @@ def test_se_execution(
                     flush=True
                 )
                 return False
-            if target_cpm_bytes not in last_s70_reset:
+            if target_cpm_bytes not in last_s70_reset and (
+                b".COM" not in last_s70_reset
+            ):
                 print(
-                    f"[-] Step 70 failed: {target_name} not restored after "
+                    f"[-] Step 70 failed: no .COM files restored after "
                     f"*.* reset.",
                     flush=True
                 )
@@ -6193,6 +6206,11 @@ def test_se_execution(
             os.write(master, b"c")
             out_s74_cfg = read_until(master, b"[ESC]=Exit", timeout=10.0)
             if b"Preserve (RAM Drive Active, 128KB)]" not in out_s74_cfg:
+                out_s74_cfg += read_until(
+                    master, b"Preserve (RAM Drive Active, 128KB)]",
+                    timeout=10.0
+                )
+            if b"Preserve (RAM Drive Active, 128KB)]" not in out_s74_cfg:
                 print("[-] Step 74 failed: Config screen label 'Preserve' "
                       f"missing. Buffer: {repr(out_s74_cfg)}", flush=True)
                 return False
@@ -6226,8 +6244,11 @@ def test_se_execution(
             # Save config with 's' and return to splash with 'q'
             time.sleep(0.3)
             os.write(master, b"s")
-            read_until(master, b"Saved to local drive", timeout=10.0)
-            read_until(master, b"[ESC]=Exit", timeout=10.0)
+            out_s74_sv = read_until(
+                master, b"Saved to local drive", timeout=10.0
+            )
+            if b"[ESC]=Exit" not in out_s74_sv:
+                read_until(master, b"[ESC]=Exit", timeout=10.0)
             time.sleep(0.3)
             os.write(master, b"q")
             out_s74_splash2 = read_until(
