@@ -2974,6 +2974,18 @@ class CpnetGitService:
                 mutated = True
             elif (
                 exit_rc == 0
+                and (
+                    (argv[0] == "reset" and "--hard" in argv[1:])
+                    or (
+                        argv[0] == "restore"
+                        and "--staged" not in argv[1:]
+                        and "-S" not in argv[1:]
+                    )
+                )
+            ):
+                mutated = True
+            elif (
+                exit_rc == 0
                 and argv[0] in ("checkout", "switch", "restore", "reset",
                                 "pull")
                 and post_map != st.local_hashes
