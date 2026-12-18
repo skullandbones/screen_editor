@@ -510,9 +510,13 @@ class _ClientGitState:
     cur_du: str = ""
     allow_tools: bool = False
     local_hashes: Dict[str, Tuple[int, int]] = field(default_factory=dict)
+    prot_local_hashes: Dict[str, Tuple[int, int]] = field(
+        default_factory=dict
+    )
     plan_upload: List[str] = field(default_factory=list)
     plan_download: List[str] = field(default_factory=list)
     plan_delete: List[str] = field(default_factory=list)
+    plan_prot_pending: List[str] = field(default_factory=list)
     plan_dirty: List[Tuple[str, int]] = field(default_factory=list)
     skipped_host: int = 0
     put_tag: str = ""
@@ -2215,6 +2219,7 @@ class CpnetGitService:
 
             if seq_flag & 0x01:
                 st.local_hashes.clear()
+                st.prot_local_hashes.clear()
                 st.active_tag = tag
                 st.allow_tools = req_tools
 
@@ -2227,9 +2232,15 @@ class CpnetGitService:
                 pos += 19
                 if is_eligible_cpm_83(fname, allow_tools=allow_tools):
                     st.local_hashes[fname] = (sz, crc)
+                elif (
+                    tag == CPMTOOLS_TAG
+                    and not allow_tools
+                    and is_eligible_cpm_83(fname, allow_tools=True)
+                ):
+                    st.prot_local_hashes[fname] = (sz, crc)
 
             if not (seq_flag & 0x02):
-                return bytes([GIT_OK, 0, 0, 0, 0, 0])
+                return bytes([GIT_OK, 0, 0, 0, 0, 0, 0])
 
             cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
             if cfg is None:
@@ -2251,6 +2262,7 @@ class CpnetGitService:
             st.plan_upload = []
             st.plan_download = []
             st.plan_delete = []
+            st.plan_prot_pending = []
 
             # Cache raw host bytes for 128B binary record match comparison
             host_raw: Dict[str, bytes] = {}
@@ -2295,6 +2307,30 @@ class CpnetGitService:
                 if fname not in host_map:
                     st.plan_delete.append(fname)
 
+            # Detect protected tool updates skipped because --TOOLS omitted
+            if tag == CPMTOOLS_TAG and not allow_tools:
+                all_map, _ = self._disk_eligible_map(cfg, allow_tools=True)
+                all_rel, _ = self._resolve_repo_files(cfg, allow_tools=True)
+                for fname, (hsz, hcrc) in sorted(all_map.items()):
+                    if not is_protected_tool_file(fname):
+                        continue
+                    if fname in colliding:
+                        continue
+                    raw_b = None
+                    rel = all_rel.get(fname, fname)
+                    fpath = self._safe_sync_path(cfg, rel)
+                    if fpath and os.path.isfile(fpath):
+                        try:
+                            with open(fpath, "rb") as fp:
+                                raw_b = fp.read()
+                        except OSError:
+                            pass
+                    loc = st.prot_local_hashes.get(fname)
+                    if loc is None or not _cpm_record_matches(
+                        loc, (hsz, hcrc), raw_b, fname
+                    ):
+                        st.plan_prot_pending.append(fname)
+
             return bytes([
                 GIT_OK,
                 min(255, len(st.plan_upload)),
@@ -2302,6 +2338,7 @@ class CpnetGitService:
                 min(255, len(st.plan_delete)),
                 min(255, skipped),
                 min(255, len(colliding)),
+                min(255, len(st.plan_prot_pending)),
             ])
 
         if sub == 1:
@@ -2315,6 +2352,8 @@ class CpnetGitService:
                 plist = st.plan_download
             elif kind == 2:
                 plist = st.plan_delete
+            elif kind == 3:
+                plist = st.plan_prot_pending
             else:
                 return bytes([GIT_ERR_BAD_CMD])
             if idx >= len(plist):

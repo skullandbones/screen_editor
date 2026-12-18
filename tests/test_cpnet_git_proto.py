@@ -1626,6 +1626,72 @@ def run_tests() -> bool:
         print("[+] Step 18: 2KB BULK_GET / BULK_PUT and NAK retry verified.",
               flush=True)
 
+        # ---- Step 19: Pending Protected Tool Hints (No --TOOLS) ----
+        print("[*] Step 19: Testing pending protected tool hints on "
+              "CPMTOOLS...", flush=True)
+        from tests.hil.cpnet_git import (
+            FLAG_HASH_ALLOW_TOOLS,
+            fcb11_to_name,
+        )
+        # Reuse CPMTOOLS repo from Step 13 (clear old .PRL files first)
+        for fn in os.listdir(trepo):
+            if fn.endswith(".PRL") or fn in ("GIT.COM", "SE.COM"):
+                os.remove(os.path.join(trepo, fn))
+        git_new = b"\xC3\x00\x01" + b"\xAA" * 125
+        se_same = b"\xC3\x00\x01" + b"\x55" * 125
+        with open(os.path.join(trepo, "GIT.COM"), "wb") as fp:
+            fp.write(git_new)
+        with open(os.path.join(trepo, "SE.COM"), "wb") as fp:
+            fp.write(se_same)
+        subprocess.run(
+            ["git", "add", "GIT.COM", "SE.COM"], cwd=trepo, check=True
+        )
+
+        # Send matching SE.COM hash + stale GIT.COM hash WITHOUT --TOOLS
+        e_se = name_to_fcb11("SE.COM") + struct.pack(
+            "<II", len(se_same), crc32_u32(se_same)
+        )
+        e_git = name_to_fcb11("GIT.COM") + struct.pack("<II", 128, 0x12345678)
+        r_h19 = git_srv.handle_payload(
+            sid, FNC_GIT_HASH_LIST,
+            bytes([sess9, 0, 0x03, 8]) + b"CPMTOOLS" + bytes([2])
+            + e_se + e_git,
+        )
+        if len(r_h19) < 7 or r_h19[0] != GIT_OK or r_h19[6] != 1:
+            print(f"[-] Step 19: Expected 1 pending protected file: {r_h19!r}",
+                  flush=True)
+            return False
+        r_p19 = git_srv.handle_payload(
+            sid, FNC_GIT_HASH_LIST, bytes([sess9, 1, 3, 0])
+        )
+        if (
+            len(r_p19) < 13
+            or r_p19[0] != GIT_OK
+            or r_p19[1] != 1
+            or fcb11_to_name(r_p19[2:13]) != "GIT.COM"
+        ):
+            print(f"[-] Step 19: Expected GIT.COM from kind=3: {r_p19!r}",
+                  flush=True)
+            return False
+
+        # With --TOOLS: n_prot_pending == 0 and GIT.COM is in plan_download
+        r_h19t = git_srv.handle_payload(
+            sid, FNC_GIT_HASH_LIST,
+            bytes([sess9, 0, 0x03 | FLAG_HASH_ALLOW_TOOLS, 8])
+            + b"CPMTOOLS" + bytes([2]) + e_se + e_git,
+        )
+        if (
+            len(r_h19t) < 7
+            or r_h19t[0] != GIT_OK
+            or r_h19t[6] != 0
+            or r_h19t[2] < 1
+        ):
+            print(f"[-] Step 19: --TOOLS plan mismatch: {r_h19t!r}",
+                  flush=True)
+            return False
+        print("[+] Step 19: Pending protected tool hints (kind=3) verified.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
