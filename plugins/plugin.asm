@@ -368,9 +368,206 @@ RDS_SET_META:
 	ADD	HL,DE
 	LD	(HL),C			; +28: FILE_TYPE ('P' or 'O')
 	POP	HL
+	PUSH	HL
 	LD	DE,31
 	ADD	HL,DE
 	LD	(HL),1			; +31: LOAD_POLICY = 1 (DYNAMIC)
+	POP	HL			; HL = slot entry start
+	JP	PEEK_DEFERRED_HEADER
+
+;------------------------------------------------------------------------------
+; PEEK_DEFERRED_HEADER: Read 1st 128B sector of DYNAMIC plugin via TRAMP_BDOS
+; Populates +12..+15 (ver), +16..+21 (size/load/caps), +23 (mode), +26 (class).
+; Input: HL = 32-byte slot entry pointer (stem at +0, FILE_TYPE at +28)
+;------------------------------------------------------------------------------
+PEEK_DEFERRED_HEADER:
+	PUSH	IX
+	PUSH	HL
+	POP	IX			; IX = slot entry pointer
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,94			; +94: FAR_BDOS_DMA, +96: FAR_BDOS_FCB
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = DMA_PTR
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)			; BC = FCB_PTR
+	LD	A,D
+	OR	E
+	JP	Z,PDH_DONE
+	LD	A,B
+	OR	C
+	JP	Z,PDH_DONE
+	PUSH	DE			; [DMA_PTR]
+	PUSH	BC			; [DMA_PTR, FCB_PTR]
+
+	; Zero 36-byte Common RAM FCB and space-pad name/ext (+1..+11)
+	LD	H,B
+	LD	L,C
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	(HL),0
+	LD	BC,35
+	LDIR
+	POP	HL			; HL = FCB_PTR
+	PUSH	HL
+	INC	HL			; FCB+1
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	(HL),' '
+	LD	BC,10
+	LDIR
+
+	; Copy up to 8 stem chars from IX+0..+7 into FCB+1..+8
+	POP	DE			; DE = FCB_PTR
+	PUSH	DE
+	INC	DE			; FCB+1
+	PUSH	IX
+	POP	HL
+	LD	B,8
+PDH_STEM:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PDH_EXT
+	CP	' '
+	JR	Z,PDH_EXT
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PDH_STEM
+PDH_EXT:
+	POP	HL			; HL = FCB_PTR
+	PUSH	HL
+	LD	DE,9
+	ADD	HL,DE			; FCB+9
+	LD	A,(IX+28)		; 'P' = PRL, 'O' = OVL
+	CP	'O'
+	JR	Z,PDH_EXT_OVL
+	LD	(HL),'P'
+	INC	HL
+	LD	(HL),'R'
+	INC	HL
+	LD	(HL),'L'
+	JR	PDH_DO_IO
+PDH_EXT_OVL:
+	LD	(HL),'O'
+	INC	HL
+	LD	(HL),'V'
+	INC	HL
+	LD	(HL),'L'
+
+PDH_DO_IO:
+	POP	HL			; HL = FCB_PTR
+	POP	DE			; DE = DMA_PTR
+	PUSH	DE			; [DMA_PTR]
+	PUSH	HL			; [DMA_PTR, FCB_PTR]
+	LD	C,26			; BDOS Set DMA = DMA_PTR
+	CALL	HOST_BDOS
+	POP	DE			; DE = FCB_PTR
+	PUSH	DE
+	LD	C,15			; BDOS Open File
+	CALL	HOST_BDOS
+	INC	A			; 0xFF -> 0 (not found)
+	JR	Z,PDH_FAIL_OPEN
+	POP	DE			; DE = FCB_PTR
+	PUSH	DE
+	LD	C,20			; BDOS Read Sequential (128B header)
+	CALL	HOST_BDOS
+	POP	DE			; DE = FCB_PTR
+	PUSH	AF			; Save Read status (0 = OK)
+	LD	C,16			; BDOS Close File
+	CALL	HOST_BDOS
+	LD	DE,0080H		; Restore default CP/M DMA
+	LD	C,26
+	CALL	HOST_BDOS
+	POP	AF
+	POP	HL			; HL = DMA_PTR
+	OR	A
+	JR	NZ,PDH_DONE
+
+	; Validate PRL/OVL header signature (DMA[0]==0, DMA[3]==0)
+	LD	A,(HL)
+	OR	A
+	JR	NZ,PDH_DONE
+	PUSH	HL
+	INC	HL
+	LD	A,(HL)			; DMA[1]: PROG_SIZE lo
+	LD	(IX+16),A
+	INC	HL
+	LD	A,(HL)			; DMA[2]: PROG_SIZE hi
+	LD	(IX+17),A
+	INC	HL
+	LD	A,(HL)			; DMA[3] must be 0
+	OR	A
+	POP	HL
+	JR	NZ,PDH_CLR_SZ
+	PUSH	HL
+	LD	DE,7
+	ADD	HL,DE			; DMA[7..8]: LOAD_ADDR
+	LD	A,(HL)
+	LD	(IX+18),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+19),A
+	POP	HL
+	PUSH	HL
+	LD	DE,28
+	ADD	HL,DE			; DMA[28..29]: CAPABILITIES
+	LD	A,(HL)
+	LD	(IX+20),A
+	LD	C,A			; Save CAPS lo
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+21),A
+	XOR	A
+	BIT	1,C			; CAP_FAR_EXEC -> EXEC_MODE=1
+	JR	Z,PDH_MODE
+	INC	A
+PDH_MODE:
+	LD	(IX+23),A
+	LD	A,C			; SIZE_CLASS = (CAPS lo >> 6) & 3
+	RLCA
+	RLCA
+	AND	03H
+	LD	(IX+26),A
+	POP	HL
+	LD	DE,32
+	ADD	HL,DE			; DMA[32..35]: MAJ, MIN, PAT, FLAGS
+	LD	A,(HL)
+	LD	(IX+12),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+13),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+14),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+15),A
+	JR	PDH_DONE
+
+PDH_FAIL_OPEN:
+	POP	DE			; Discard FCB_PTR
+	POP	DE			; Discard DMA_PTR
+	LD	DE,0080H
+	LD	C,26
+	CALL	HOST_BDOS
+	JR	PDH_DONE
+
+PDH_CLR_SZ:
+	XOR	A
+	LD	(IX+16),A
+	LD	(IX+17),A
+PDH_DONE:
+	POP	DE
+	POP	BC
+	POP	IX
 	RET
 
 DO_SAVE_PLUGIN_CFG:
@@ -3150,6 +3347,16 @@ HOST_LOAD_PLUGIN_CFG:
 	LD	HL,(HOST_API_PTR)
 	PUSH	BC
 	LD	BC,70			; Offset +70: LOAD_PLUGIN_CFG
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
+	RET
+
+HOST_BDOS:
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	PUSH	BC
+	LD	BC,91			; Offset +91: TRAMP_BDOS
 	ADD	HL,BC
 	POP	BC
 	EX	(SP),HL
