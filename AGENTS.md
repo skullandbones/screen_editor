@@ -288,6 +288,19 @@ Assisted-By: Antigravity
        framing, inverse-video prompt label highlighting, bracketed input box
        discipline, and subdirectory traversal (`/`, `../`). Variants failing
        `test_directory_navigation.py` MUST NOT be merged to `master`.
+   * **Mandatory `GIT.COM` Pre-Merge Sanity Validation**:
+     - Whenever a patchset touches `tools/git_cpm/`, `tools/cpnet_crypto/`,
+       `tests/hil/cpnet_git.py`, or `tests/hil/cpnet_server.py`, agents MUST
+       run `python3 tests/test_git_com_sanity.py` and achieve 100% PASS
+       prior to requesting authorization to merge to `master`.
+     - The sanity suite enforces fresh `GIT.COM` assembly with
+       `LOCAL_STACK <= 0xCFC0` (protecting the `0xCFC0` session cache and
+       `0xD000` CP/M CCP), disjoint `BULK_BUF` / `CRYPTO_BSS` layout,
+       clean RomWBW CP/M 2.2 boot (`GIT VER`, `GIT ENCRYPT`, `GIT -I`
+       enter/ver/exit, Option A `GIT ADD GIT.COM` guard), and the full
+       CP/NET-GIT protocol suite (`tests/test_cpnet_git_proto.py`).
+     - Any failure in `tests/test_git_com_sanity.py` strictly blocks
+       requesting merge authorization to `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when
