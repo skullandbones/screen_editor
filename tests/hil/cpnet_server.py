@@ -183,9 +183,21 @@ class SerialDriverTransport:
                 time.sleep(0.004)
 
     def write_bulk(self, data: bytes) -> None:
-        """Full-speed write for Bank-0 EI bulk transfers (GIT.COM)."""
+        """Fast write for Bank-0 EI bulk transfers (GIT.COM).
+
+        Uses full unpaced bursts when hardware RTS/CTS flow control is active;
+        paces 16-byte slices with a 2 ms gap on 3-wire (no-flow-ctrl) links
+        such as SC131 Port B so the ASCI1 RX ring buffer cannot overrun.
+        """
         self._check_stopped()
-        self._driver.write(data)
+        if getattr(self._driver, "rtscts", True) or len(data) <= 16:
+            self._driver.write(data)
+            return
+        for off in range(0, len(data), 16):
+            self._check_stopped()
+            self._driver.write(data[off:off + 16])
+            if off + 16 < len(data):
+                time.sleep(0.002)
 
 
 @dataclass

@@ -1692,6 +1692,64 @@ def run_tests() -> bool:
         print("[+] Step 19: Pending protected tool hints (kind=3) verified.",
               flush=True)
 
+        # ------------------------------------------------------------------
+        # Step 20: 3-wire write_bulk pacing & XMODEM 0x1A binary tail match
+        # ------------------------------------------------------------------
+        print("[*] Step 20: Testing write_bulk 3-wire pacing & 0x1A tail...",
+              flush=True)
+        from tests.hil.cpnet_git import _cpm_record_matches
+        from tests.hil.cpnet_server import SerialDriverTransport
+
+        raw_com = b"\xC3\x00\x01" + bytes(range(1, 200))
+        hp = (len(raw_com), crc32_u32(raw_com))
+        pad_n = 128 - (len(raw_com) % 128)
+        p_nul = raw_com + (b"\x00" * pad_n)
+        p_eof = raw_com + (b"\x1a" * pad_n)
+        p_bad = raw_com + (b"\x55" * pad_n)
+        if not _cpm_record_matches(
+            (len(p_nul), crc32_u32(p_nul)), hp, raw_com, "GIT.COM"
+        ):
+            print("[-] Step 20: 0x00-padded binary tail failed.", flush=True)
+            return False
+        if not _cpm_record_matches(
+            (len(p_eof), crc32_u32(p_eof)), hp, raw_com, "GIT.COM"
+        ):
+            print("[-] Step 20: 0x1A-padded binary tail failed.", flush=True)
+            return False
+        if _cpm_record_matches(
+            (len(p_bad), crc32_u32(p_bad)), hp, raw_com, "GIT.COM"
+        ):
+            print("[-] Step 20: Bad binary tail wrongly matched.", flush=True)
+            return False
+
+        class _FakeDrv:
+            def __init__(self, rtscts: bool) -> None:
+                self.rtscts = rtscts
+                self.chunks: list[bytes] = []
+
+            def write(self, data: bytes) -> None:
+                self.chunks.append(bytes(data))
+
+        payload_64 = bytes(range(64))
+        drv_fc = _FakeDrv(rtscts=True)
+        SerialDriverTransport(drv_fc).write_bulk(payload_64)
+        drv_nofc = _FakeDrv(rtscts=False)
+        SerialDriverTransport(drv_nofc).write_bulk(payload_64)
+        if drv_fc.chunks != [payload_64]:
+            print(f"[-] Step 20: RTS/CTS write_bulk fragmented: "
+                  f"{len(drv_fc.chunks)}", flush=True)
+            return False
+        if (
+            len(drv_nofc.chunks) != 4
+            or b"".join(drv_nofc.chunks) != payload_64
+            or any(len(c) > 16 for c in drv_nofc.chunks)
+        ):
+            print(f"[-] Step 20: no-flow-ctrl write_bulk mismatch: "
+                  f"{[len(c) for c in drv_nofc.chunks]}", flush=True)
+            return False
+        print("[+] Step 20: write_bulk 3-wire pacing & 0x1A tail verified.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)

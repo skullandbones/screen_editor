@@ -323,9 +323,11 @@ def _cpm_record_matches(
     if host_raw is not None and is_binary_file(host_raw, filename):
         rem = len(host_raw) % 128
         if rem:
-            padded = host_raw + (b"\x00" * (128 - rem))
-            if local_pair == (len(padded), crc32_u32(padded)):
-                return True
+            pad_len = 128 - rem
+            for pad_b in (b"\x00", b"\x1a"):
+                padded = host_raw + (pad_b * pad_len)
+                if local_pair == (len(padded), crc32_u32(padded)):
+                    return True
     return False
 
 
