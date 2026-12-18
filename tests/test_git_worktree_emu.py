@@ -925,7 +925,7 @@ def main() -> int:
             u1_prm = b"C1>" if b"C1>" in out_u1 else b"C>"
             out_s1 = run_cmd(master, "GIT SYNC", prompt=u1_prm, timeout=60.0)
             if (
-                b"[SYNC] Updated MAIN.ASM" not in out_s1
+                b"[SYNC] Host -> CP/M: Updated MAIN.ASM" not in out_s1
                 or b"CP/NET-GIT sync complete." not in out_s1
             ):
                 print(f"[-] Step 4: GIT SYNC on C1: failed. "
