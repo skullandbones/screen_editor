@@ -14,7 +14,7 @@ over the 115,200-baud RTR/CTS UART bridge:
   Step 3: Boundary-line overflow stress (265-char lines + horizontal panning),
           split/join/delete, block mark/copy/move/delete/menu, and rapid modal
           open/fuzz/cancel storm across Ctrl+F, Ctrl+R, Ctrl+L, Ctrl+K (HELP),
-          Ctrl+S, and Ctrl+Y (BEAUTIFY) under 1-5 ms UART jitter.
+          Ctrl+S, and Ctrl+P (BEAUTIFY) under 1-5 ms UART jitter.
   Step 4: Seeded deterministic Drunken Monkey chaos burst (120 actions/cycle:
           printable bursts, navigation, control keys, malformed/truncated/
           extended VT100 CSI & SS3 escape sequences under 1-5 ms jitter, and
@@ -425,7 +425,7 @@ def step3_boundary_and_modal_storm(
     tag = f"[Cycle {cycle_num}]"
     print(
         f"[*] Step 3: {tag} Boundary-line overflow (265 chars), block ops, & "
-        "rapid modal jitter storm (Ctrl+F/R/L/K/S/Y)...",
+        "rapid modal jitter storm (Ctrl+F/R/L/K/S/P)...",
         flush=True,
     )
     # 3a. 265-char boundary line -> horizontal panning -> split/join -> home
@@ -577,27 +577,40 @@ def step3_boundary_and_modal_storm(
             f"Step 3g: ESC cancel from SAVE FILE failed. {repr(p_svx[-250:])}"
         )
 
-    # 3h. Ctrl+Y Beautify (BEAUTIFY.PRL) -> dismiss with 3 ms jitter \x1b[A
+    # 3h. Ctrl+P -> Slot 2 Beautify (BEAUTIFY.PRL) -> dismiss with 3 ms CSI
     drv.drain(0.2)
-    drv.write(b"\x19")
+    drv.write(b"\x10")
+    _, p_bp, ok = read_plain_until(drv, b"BEAUTIFY", timeout=15.0)
+    if not ok:
+        return False, (
+            f"Step 3h: Ctrl+P palette missing BEAUTIFY. "
+            f"Buffer: {repr(p_bp[-250:])}"
+        )
+    drv.drain(0.15)
+    drv.write(b"2")
+    time.sleep(0.15)
+    drv.write(b"\r")
     _, p_bt, ok = read_plain_until(
         drv, b"Press any key to continue", timeout=35.0
     )
     if not ok:
         return False, (
-            f"Step 3h: Ctrl+Y BEAUTIFY completion modal missing. "
+            f"Step 3h: Ctrl+P BEAUTIFY completion modal missing. "
             f"Buffer: {repr(p_bt[-300:])}"
         )
     drv.drain(0.15)
     send_jitter_seq(drv, b"\x1b[A", jitter=0.003)
     _, p_bex, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
+    if not ok and b"BEAUTIFY" in p_bex:
+        drv.write(b"\x1b")
+        _, p_bex, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
     if not ok:
         return False, (
             f"Step 3h: Return from BEAUTIFY failed. {repr(p_bex[-250:])}"
         )
 
     print(
-        f"[+] Step 3: {tag} 265-char boundary, block ops, & Ctrl+F/R/L/K/S/Y "
+        f"[+] Step 3: {tag} 265-char boundary, block ops, & Ctrl+F/R/L/K/S/P "
         "modal jitter storm passed.",
         flush=True,
     )
