@@ -251,11 +251,11 @@ def main() -> int:
         os.chmod(tmp_img, 0o644)
         populate_fat16_u2(tmp_img)
 
-        # Assemble SERBRG.COM at 0xC900 (above GREP BSS 0xC8B0, below SP)
+        # Assemble SERBRG.COM at 0xCB00 (above GREP BSS 0xCACD, below SP)
         ser_asm = os.path.join(tmpdir, "serbrg.asm")
         ser_com = os.path.join(tmpdir, "SERBRG.COM")
         with open(ser_asm, "w", encoding="ascii") as fp:
-            fp.write(build_serbrg_asm(base_addr=0xC900, launch_se=False))
+            fp.write(build_serbrg_asm(base_addr=0xCB00, launch_se=False))
         r_asm = subprocess.run(
             [z80asm_bin, "-b", f"-o={ser_com}", ser_asm],
             capture_output=True, text=True,
@@ -375,6 +375,14 @@ def main() -> int:
                 print(f"[-] Step 4: Regex/-N failed. "
                       f"Buffer: {repr(out_n[-300:])}", flush=True)
                 return 1
+            out_t, ok_t = run_cpm(
+                bridge, "GREP -H -N -T ^LINE_[0-9]+ ALPHA.TXT",
+                b"ALPHA.TXT:1:            LINE_100",
+            )
+            if not ok_t:
+                print(f"[-] Step 4: -H -N -T col-24 alignment failed. "
+                      f"Buffer: {repr(out_t[-300:])}", flush=True)
+                return 1
             out_c, ok_c = run_cpm(
                 bridge, "GREP -C ALPHA ALPHA.TXT", b"2"
             )
@@ -438,11 +446,11 @@ def main() -> int:
                       f"Buffer: {repr(out_f1[-400:])}", flush=True)
                 return 1
             out_f2, ok_f2 = run_cpm(
-                bridge, "GREP -R -N FAT_SUBDIR_HIT U4:/",
-                b"U4:/DOCS/NOTES.TXT:1:FAT_SUBDIR_HIT",
+                bridge, "GREP -R -N -T FAT_SUBDIR_HIT U4:/",
+                b"U4:/DOCS/NOTES.TXT:1:   FAT_SUBDIR_HIT",
             )
             if not ok_f2:
-                print(f"[-] Step 6: FAT U4 -R recursive scan failed. "
+                print(f"[-] Step 6: FAT U4 -R -T recursive scan failed. "
                       f"Buffer: {repr(out_f2[-400:])}", flush=True)
                 return 1
             print("[+] Step 6: FAT U4 root and recursive subdir scans OK.",
@@ -484,13 +492,32 @@ def main() -> int:
                       f"Buffer: {repr(out_r0[-300:])}", flush=True)
                 return 1
 
-            # Case-sensitive check: MixedCaseToken matches, mixedcasetoken no
+            # Case-sensitive + default <file>:<line>: col-24 alignment in REPL
             out_cs = send_repl_raw(
                 bridge, b"MixedCaseToken ALPHA.TXT\r", b"grep [C0:]> "
             )
-            if b"MixedCaseToken on line two" not in out_cs:
-                print(f"[-] Step 8: Interactive case-sensitive match failed. "
-                      f"Buffer: {repr(out_cs[-300:])}", flush=True)
+            exp_al = b"ALPHA.TXT:2:            MixedCaseToken on line two"
+            if exp_al not in out_cs:
+                print(f"[-] Step 8: REPL default <file>:<line> alignment "
+                      f"failed. Buffer: {repr(out_cs[-300:])}", flush=True)
+                return 1
+            out_aoff = send_repl_raw(bridge, b"align off\r", b"grep [C0:]> ")
+            if b"OFF" not in out_aoff:
+                print(f"[-] Step 8: REPL align off failed. "
+                      f"Buffer: {repr(out_aoff[-300:])}", flush=True)
+                return 1
+            out_raw = send_repl_raw(
+                bridge, b"MixedCaseToken ALPHA.TXT\r", b"grep [C0:]> "
+            )
+            if (b"MixedCaseToken on line two" not in out_raw
+                    or b"ALPHA.TXT:2:" in out_raw):
+                print(f"[-] Step 8: REPL align off output mismatch. "
+                      f"Buffer: {repr(out_raw[-300:])}", flush=True)
+                return 1
+            out_aon = send_repl_raw(bridge, b"align on\r", b"grep [C0:]> ")
+            if b"ON" not in out_aon:
+                print(f"[-] Step 8: REPL align on failed. "
+                      f"Buffer: {repr(out_aon[-300:])}", flush=True)
                 return 1
             out_cs2 = send_repl_raw(
                 bridge, b"mixedcasetoken ALPHA.TXT\r", b"grep [C0:]> "
