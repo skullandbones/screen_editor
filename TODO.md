@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (180 Bugs Resolved;
+- **Status**: Active / 0 Open (182 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.178 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.180 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3799,6 +3799,44 @@ have been resolved and archived.
         `test_long_lines.py`) and physical RC2014 HIL rig (`120x40` &
         `80x24`, exact Bug 2.1.179 sequence, plus 180 rapid 25 ms arrow
         keys across 21,596 B with 0 corrupted ESC sequences).
+
+  - [x] **Bug 2.1.180: `SE.COM` `v1.5.2` Hides Top 3 Lines and Allows Cursor
+    3 Lines Into `~` Rows When Terminal Height Is Shorter Than `ACTIVE_ROWS`**:
+    - *Hardware / Platform*: `SE.COM` `v1.5.2` (`054b5697`, `2026-12-17`).
+    - *Symptom*: When opening a file in `SE.COM` `v1.5.2`, the top 3 lines of
+      the document are hidden above the viewport, and moving the cursor to EOF
+      places the cursor 3 lines past the last displayed line inside the `~`
+      tilde rows.
+    - *Confirmation & Root Cause*:
+      - Emulator verification of `SE.COM` `v1.5.2` on a 10-line file (`TEN.TXT`)
+        in `80x24` confirms `RENDER_SCREEN` (`src/core/ui_render.asm:36-84`)
+        emits `LINE_01`..`LINE_10` cleanly with exactly `ACTIVE_ROWS - 1`
+        (23 in `80x24`, 39 in `120x40`) `\r\n`-terminated rows after
+        `TERM_HOME` (`ESC[H`), and clamps `CURSOR_ROW` at `Line 10/10`
+        (`ESC[10;1H`).
+      - However, because `RENDER_SCREEN` draws rows sequentially via `\r\n`
+        instead of explicit `CSI row;1H` positioning (and does not clamp
+        `ACTIVE_ROWS` to the physical terminal height), whenever the host
+        terminal viewport has `N` fewer usable rows than `ACTIVE_ROWS` (e.g.
+        `120x40` selected inside a 37-row `minicom`/terminal window, `N = 3`),
+        the trailing `N` `\r\n` emissions scroll the terminal up by `N` rows:
+        lines `1..N` scroll off the top, while `LOCATE_CURSOR` still sends
+        absolute 1-based `ESC[row;colH]` coordinates — landing on line `1+N`
+        at row 1 and `N` rows below EOF inside the `~` rows at the last line.
+    - *Resolution*:
+      - Updated `RENDER_SCREEN` (`src/core/ui_render.asm`) to explicitly
+        position each visible text row at `(row = C + 1, col = 1)` via
+        `LOCATE_RC` (`CSI row;1H`), replaced `PRINT_TILDE_CRLF` with
+        `'~'` + `TERM_CLEAR_EOL`, and removed trailing `PRINT_CRLF` from
+        `PRINT_LINE_END` (`RENDER_BUFFER_LINE`).
+      - Zero `\r\n` characters are emitted in the editor body during full
+        repaints, so terminals shorter than `ACTIVE_ROWS` clamp bottom rows
+        without scrolling top document lines off-screen or offsetting cursor
+        coordinates into `~` rows.
+      - Verified on RomWBW CP/M 2.2 emulator (`0` body CRLFs, explicit
+        `CSI 1;1H`..`CSI 23;1H` moves, `LINE_01`..`LINE_10` visible, cursor
+        clamped at `Line 10/10` row 10, `SE.COM` unchanged at 44,800 B with
+        `+4,608 B` TPA headroom and `+2,560 B` CCP headroom).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
