@@ -44,6 +44,16 @@ RENDER_SCREEN:
 	LD C,0				; Screen row index (0 .. ACTIVE_ROWS-2)
 RENDER_ROW_LOOP:
 	PUSH BC
+	; Explicitly position cursor at (row = C+1, col = 1) so rows never
+	; rely on CRLF scrolling (Bug 2.1.180: prevents top-line scroll-off
+	; when host terminal height is shorter than ACTIVE_ROWS).
+	LD A,C
+	INC A
+	LD H,A
+	LD L,1
+	PUSH BC
+	CALL LOCATE_RC
+	POP BC
 	; Calculate buffer line to render: doc_line = TOP_DOC_ROW + C
 	LD HL,(TOP_DOC_ROW)
 	LD E,C
@@ -68,8 +78,9 @@ DO_RENDER_DOC_ROW:
 	JR RENDER_ROW_NEXT
 
 RENDER_TILDE_ROW:
+	LD A,'~'
+	CALL PUTC
 	CALL TERM_CLEAR_EOL
-	CALL PRINT_TILDE_CRLF
 
 RENDER_ROW_NEXT:
 	POP BC
@@ -881,13 +892,10 @@ PLC_NEXT_CHAR:
 PRINT_LINE_END:
 	LD A,(LINE_IN_INVERSE)
 	OR A
-	JR Z,RBL_DONE_CRLF
-	CALL TERM_INVERSE_OFF
+	RET Z
 	XOR A
 	LD (LINE_IN_INVERSE),A
-
-RBL_DONE_CRLF:
-	JP PRINT_CRLF
+	JP TERM_INVERSE_OFF
 
 ;------------------------------------------------------------------------------
 ; LOCATE_STATUS_ROW: Position cursor at column 1 of bottom status bar row
