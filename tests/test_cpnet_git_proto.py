@@ -1740,9 +1740,9 @@ def run_tests() -> bool:
                   f"{len(drv_fc.chunks)}", flush=True)
             return False
         if (
-            len(drv_nofc.chunks) != 4
+            len(drv_nofc.chunks) != 32
             or b"".join(drv_nofc.chunks) != payload_64
-            or any(len(c) > 16 for c in drv_nofc.chunks)
+            or any(len(c) > 2 for c in drv_nofc.chunks)
         ):
             print(f"[-] Step 20: no-flow-ctrl write_bulk mismatch: "
                   f"{[len(c) for c in drv_nofc.chunks]}", flush=True)

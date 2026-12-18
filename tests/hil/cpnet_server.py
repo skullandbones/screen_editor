@@ -186,18 +186,19 @@ class SerialDriverTransport:
         """Fast write for Bank-0 EI bulk transfers (GIT.COM).
 
         Uses full unpaced bursts when hardware RTS/CTS flow control is active;
-        paces 16-byte slices with a 2 ms gap on 3-wire (no-flow-ctrl) links
-        such as SC131 Port B so the ASCI1 RX ring buffer cannot overrun.
+        paces 2-byte slices with a 1 ms gap on 3-wire (no-flow-ctrl) links
+        such as SC131 Port B to match the Z180 ASCI1 2-byte hardware RX
+        buffer so HBIOS DI bank switches cannot trigger RX overrun.
         """
         self._check_stopped()
-        if getattr(self._driver, "rtscts", True) or len(data) <= 16:
+        if getattr(self._driver, "rtscts", True) or len(data) <= 2:
             self._driver.write(data)
             return
-        for off in range(0, len(data), 16):
+        for off in range(0, len(data), 2):
             self._check_stopped()
-            self._driver.write(data[off:off + 16])
-            if off + 16 < len(data):
-                time.sleep(0.002)
+            self._driver.write(data[off:off + 2])
+            if off + 2 < len(data):
+                time.sleep(0.001)
 
 
 @dataclass
