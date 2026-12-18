@@ -5081,6 +5081,7 @@ CD_NO_ABRT:
 	OR	A
 	JP	NZ,INTER_LOOP
 EXIT_CLEAN:
+	CALL	SPIN_CLEAR
 	; Persist updated encrypted TX/RX sequence counters into 0xCFC0 cache
 	LD	A,(HOST_READY)
 	OR	A
@@ -11860,6 +11861,7 @@ PRINT_CRLF:
 	JR	CON_PUTC
 
 ; SPIN_TICK: Display rotating console indicator (| / - \) in place
+; Hides terminal cursor (CSI ?25l) on first tick; SPIN_CLEAR restores it.
 SPIN_TICK:
 	PUSH	AF
 	PUSH	DE
@@ -11869,9 +11871,13 @@ SPIN_TICK:
 	JR	Z,SPN_FIRST
 	LD	A,08H
 	CALL	CON_PUTC
+	JR	SPN_DRAW
 SPN_FIRST:
+	LD	DE,STR_CUR_HIDE
+	CALL	SPIN_PUTZ
 	LD	A,1
 	LD	(SPIN_ACTIVE),A
+SPN_DRAW:
 	LD	A,(SPIN_IDX)
 	AND	03H
 	LD	E,A
@@ -11888,12 +11894,13 @@ SPN_FIRST:
 	POP	AF
 	RET
 
-; SPIN_CLEAR: Erase active spinner character (BS, SPACE, BS)
+; SPIN_CLEAR: Erase active spinner (BS, SPACE, BS) and restore cursor (CSI ?25h)
 SPIN_CLEAR:
 	LD	A,(SPIN_ACTIVE)
 	OR	A
 	RET	Z
 	PUSH	AF
+	PUSH	DE
 	XOR	A
 	LD	(SPIN_ACTIVE),A
 	LD	A,08H
@@ -11902,8 +11909,23 @@ SPIN_CLEAR:
 	CALL	CON_PUTC
 	LD	A,08H
 	CALL	CON_PUTC
+	LD	DE,STR_CUR_SHOW
+	CALL	SPIN_PUTZ
+	POP	DE
 	POP	AF
 	RET
+
+; SPIN_PUTZ: Emit NUL-terminated string at DE via CON_PUTC (no SPIN_CLEAR)
+SPIN_PUTZ:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CALL	CON_PUTC
+	INC	DE
+	JR	SPIN_PUTZ
+
+STR_CUR_HIDE:	DB	1BH,"[?25l",0
+STR_CUR_SHOW:	DB	1BH,"[?25h",0
 
 ;==============================================================================
 ; CP/NET FMT=0x80/0x81 & Encrypted FMT=0x82/0x83 Serial RPC Engine
