@@ -13119,6 +13119,7 @@ KEX_PCT:	DB	0
 KEX_ACC:	DB	0
 
 	DEFINE	GIT_ABORT_HOOK
+KEX_PROG_HOOK	EQU	1
 	INCLUDE	"git_version.inc"
 	INCLUDE	"../cpnet_crypto/cpnet_crypto.inc"
 
