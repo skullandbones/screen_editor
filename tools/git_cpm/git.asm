@@ -7465,6 +7465,8 @@ P83_ERR:
 ; Sync Metadata (CONFIG.GIT & FILES.GIT) via FNC_GIT_META (0x21)
 ;==============================================================================
 SYNC_META_FILES:
+	LD	DE,STR_SPIN_META
+	CALL	SPIN_STATUS_MSG
 	LD	A,0			; 0 = CONFIG.GIT
 	LD	HL,FCB_CFG_GIT
 	CALL	FETCH_META_TO_FILE
@@ -7575,6 +7577,11 @@ DPS_UP_LP:
 	JR	C,DPS_NEXT
 	OR	A
 	JR	Z,DPS_NEXT
+	POP	BC
+	PUSH	BC
+	LD	A,B			; Remaining files to upload (N..1)
+	LD	DE,STR_SPIN_UP
+	CALL	SPIN_STATUS_FILE
 	CALL	PUT_PLAN_FILE
 DPS_NEXT:
 	POP	BC
@@ -7621,6 +7628,11 @@ DPOS_DN_LP:
 	JR	C,DPOS_DN_NX
 	OR	A
 	JR	Z,DPOS_DN_NX
+	POP	BC
+	PUSH	BC
+	LD	A,B			; Remaining files to download (N..1)
+	LD	DE,STR_SPIN_DN
+	CALL	SPIN_STATUS_FILE
 	CALL	GET_PLAN_FILE
 DPOS_DN_NX:
 	POP	BC
@@ -7984,6 +7996,11 @@ SLH_LOOP:
 	EX	DE,HL
 	LD	BC,11
 	LDIR
+	LD	HL,HASH_IDX
+	LD	A,(FILE_COUNT)
+	SUB	(HL)			; Remaining files to hash (N..1)
+	LD	DE,STR_SPIN_HASH
+	CALL	SPIN_STATUS_FILE
 	CALL	CALC_WORK_FILE_CRC
 	LD	A,(FILE_EXISTS)
 	OR	A
@@ -8025,6 +8042,8 @@ SLH_FINAL_TX:
 	OR	02H			; FINALIZE on final batch
 	LD	(HASH_SEQ),A
 	LD	(PKT_BUF+2),A		; Patch seq_flag in packet header
+	LD	DE,STR_SPIN_PLAN
+	CALL	SPIN_STATUS_MSG
 	JP	SLH_FLUSH_BATCH
 
 SLH_START_PKT:
@@ -8058,6 +8077,8 @@ SFOH_GO:
 	JP	SEND_ONE_HASH_PKT_EMPTY
 
 SEND_ONE_HASH_PKT_EMPTY:
+	LD	DE,STR_SPIN_PLAN
+	CALL	SPIN_STATUS_MSG
 	CALL	BUILD_HASH_HDR
 	LD	(HL),0			; count = 0
 	INC	HL
@@ -9110,6 +9131,8 @@ DGE_END:
 	LD	(RPC_LEN),A
 	LD	A,FNC_GIT_EXEC
 	LD	(RPC_FNC),A
+	LD	DE,STR_SPIN_EXEC
+	CALL	SPIN_STATUS_MSG
 	CALL	DO_RPC
 	JR	C,DGE_COMM
 	LD	A,(PKT_BUF)
@@ -11445,7 +11468,6 @@ CALC_WORK_FILE_CRC:
 	RET	Z
 	LD	A,1
 	LD	(FILE_EXISTS),A
-	CALL	SPIN_TICK
 	CALL	CRC32_INIT
 CWFC_LP:
 	LD	DE,IO_DMA
@@ -11867,6 +11889,7 @@ PRINT_CRLF:
 
 ; SPIN_TICK: Display rotating console indicator (| / - \) in place
 ; Hides terminal cursor (CSI ?25l) on first tick; SPIN_CLEAR restores it.
+; SPIN_ACTIVE: 0 = idle, 1 = bare spinner, 2 = commentary status line + spinner.
 SPIN_TICK:
 	PUSH	AF
 	PUSH	DE
@@ -11883,6 +11906,13 @@ SPN_FIRST:
 	LD	A,1
 	LD	(SPIN_ACTIVE),A
 SPN_DRAW:
+	CALL	SPIN_DRAW_CHAR
+	POP	HL
+	POP	DE
+	POP	AF
+	RET
+
+SPIN_DRAW_CHAR:
 	LD	A,(SPIN_IDX)
 	AND	03H
 	LD	E,A
@@ -11893,9 +11923,83 @@ SPN_DRAW:
 	LD	HL,SPIN_CHARS
 	ADD	HL,DE
 	LD	A,(HL)
+	JP	CON_PUTC
+
+; SPIN_BEGIN_LINE: Prepare single-line transient status commentary (active=2)
+SPIN_BEGIN_LINE:
+	LD	A,(SPIN_ACTIVE)
+	OR	A
+	JR	Z,SBL_HIDE
+	CP	2
+	JR	Z,SBL_CR
+	LD	A,08H
 	CALL	CON_PUTC
+	LD	A,' '
+	CALL	CON_PUTC
+	LD	A,08H
+	CALL	CON_PUTC
+	JR	SBL_CR
+SBL_HIDE:
+	LD	DE,STR_CUR_HIDE
+	CALL	SPIN_PUTZ
+SBL_CR:
+	LD	A,0DH
+	CALL	CON_PUTC
+	LD	A,2
+	LD	(SPIN_ACTIVE),A
+	RET
+
+; SPIN_END_LINE: Space + CSI K (clear trailing old text) + spinner char
+SPIN_END_LINE:
+	LD	A,' '
+	CALL	CON_PUTC
+	LD	DE,STR_EL_TAIL
+	CALL	SPIN_PUTZ
+	JP	SPIN_DRAW_CHAR
+
+; SPIN_STATUS_MSG: Show transient commentary line at DE + spinner
+; Preserves AF, BC, DE, HL.
+SPIN_STATUS_MSG:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	DE
+	CALL	SPIN_BEGIN_LINE
+	POP	DE
+	CALL	SPIN_PUTZ
+	CALL	SPIN_END_LINE
 	POP	HL
 	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+; SPIN_STATUS_FILE: Show "<DE> (<A> left): <WORK_FCB 8.3> <spin>"
+; Preserves AF, BC, DE, HL.
+SPIN_STATUS_FILE:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	AF			; Save remaining count
+	PUSH	DE			; Save action verb string
+	CALL	SPIN_BEGIN_LINE
+	POP	DE
+	CALL	SPIN_PUTZ
+	LD	DE,STR_SPIN_LPAR
+	CALL	SPIN_PUTZ
+	POP	AF
+	LD	L,A
+	LD	H,0
+	CALL	PRINT_DEC16
+	LD	DE,STR_SPIN_LEFT
+	CALL	SPIN_PUTZ
+	CALL	PRINT_WORK_83
+	CALL	SPIN_END_LINE
+	POP	HL
+	POP	DE
+	POP	BC
 	POP	AF
 	RET
 
@@ -11909,6 +12013,8 @@ SPIN_CLEAR:
 	RET	Z
 	PUSH	AF
 	PUSH	DE
+	CP	2
+	JR	Z,SPC_CLR_LINE
 	XOR	A
 	LD	(SPIN_ACTIVE),A
 	LD	A,08H
@@ -11917,6 +12023,13 @@ SPIN_CLEAR:
 	CALL	CON_PUTC
 	LD	A,08H
 	CALL	CON_PUTC
+	JR	SPC_SHOW_CUR
+SPC_CLR_LINE:
+	XOR	A
+	LD	(SPIN_ACTIVE),A
+	LD	DE,STR_SPIN_CLRLN
+	CALL	SPIN_PUTZ
+SPC_SHOW_CUR:
 	LD	DE,STR_CUR_SHOW
 	CALL	SPIN_PUTZ
 	POP	DE
@@ -12074,6 +12187,16 @@ SPIN_PUTZ:
 
 STR_CUR_HIDE:	DB	1BH,"[?25l",0
 STR_CUR_SHOW:	DB	1BH,"[?25h",0
+STR_EL_TAIL:	DB	1BH,"[K",0
+STR_SPIN_CLRLN:	DB	0DH,1BH,"[K",0
+STR_SPIN_LPAR:	DB	" (",0
+STR_SPIN_LEFT:	DB	" left): ",0
+STR_SPIN_HASH:	DB	"Hashing",0
+STR_SPIN_UP:	DB	"Uploading",0
+STR_SPIN_DN:	DB	"Downloading",0
+STR_SPIN_PLAN:	DB	"Checking sync plan...",0
+STR_SPIN_EXEC:	DB	"Running git on host...",0
+STR_SPIN_META:	DB	"Syncing metadata...",0
 
 ;==============================================================================
 ; CP/NET FMT=0x80/0x81 & Encrypted FMT=0x82/0x83 Serial RPC Engine
@@ -12786,7 +12909,7 @@ MSG_PAGER_OFF:	DB	"Pager: OFF",0DH,0AH,0
 MSG_CLONE_USE:	DB	"Usage: GIT CLONE [-F <URLF>] <TAG> [URL] "
 		DB	"[--SUBDIR P] [--MAX-KB N] [--FULL]",0DH,0AH,0
 MSG_URL_PRM:	DB	"Repo URL: ",0
-MSG_CLONING:	DB	"Cloning",0
+MSG_CLONING:	DB	"Cloning... (ESC=cancel) ",0
 MSG_CLONE_ERR:	DB	"Error: GIT CLONE failed.",0DH,0AH,0
 MSG_CLONE_CAN:	DB	"Clone cancelled.",0DH,0AH,0
 MSG_MAP_ARR:	DB	" -> ",0
