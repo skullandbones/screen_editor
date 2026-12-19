@@ -1183,12 +1183,50 @@ CC_ROTL7:
 ; Section 4: RFC 7748 X25519 Ephemeral ECDH (p = 2^255 - 19, 32B LE limbs)
 ;==============================================================================
 
-; X25519_INIT_QS: Build page-aligned 512-entry quarter-square table in BSS
-; QS_PG+0..1 = QS_LO[0..511], QS_PG+2..3 = QS_HI[0..511]
+; X25519_INIT_QS: Detect Z180/eZ80 MLT or build 1KB Quarter-Square table
+; QS_READY states: 0=uninit, 1=Z80 QS table ready, 2=Z180/eZ80 MLT active
 X25519_INIT_QS:
 	LD	A,(QS_READY)
 	OR	A
 	RET	NZ
+	; Detect Z180/eZ80 hardware MLT via RomWBW HBIOS SYSGET_CPUINFO
+	IFDEF	CRYPTO_FAR_RAM
+	LD	B,0F8H			; BF_SYSGET
+	LD	C,0F0H			; BF_SYSGET_CPUINFO
+	CALL	CALL_HBIOS
+	ELSE
+	LD	A,(0FFF0H)
+	CP	0C3H			; RomWBW HBIOS JP vector present?
+	JR	NZ,XQS_Z80
+	LD	B,0F8H			; BF_SYSGET
+	LD	C,0F0H			; BF_SYSGET_CPUINFO
+	CALL	0FFF0H
+	ENDIF
+	OR	A
+	JR	NZ,XQS_Z80
+	; H = HB_CPUTYPE: 1=Z180, 2=Z180-K, 3=Z180-N, 5=eZ80
+	LD	A,H
+	CP	5
+	JR	Z,XQS_CHK_MLT
+	OR	A
+	JR	Z,XQS_Z80
+	CP	4
+	JR	NC,XQS_Z80
+XQS_CHK_MLT:
+	; Live-verify MLT BC (2 * 3 == 6) before enabling fast path
+	LD	BC,0203H
+	XOR	A
+	DB	0EDH,4CH		; Z180/eZ80: MLT BC -> BC = 0x0006
+	LD	A,B
+	OR	A
+	JR	NZ,XQS_Z80
+	LD	A,C
+	CP	6
+	JR	NZ,XQS_Z80
+	LD	A,2
+	LD	(QS_READY),A
+	RET
+XQS_Z80:
 	; Compute page-aligned base page inside QS_RAW (1280B BSS)
 	LD	HL,QS_RAW + 255
 	LD	A,H
@@ -1318,9 +1356,13 @@ XM_LADDER:
 	IFDEF	GIT_ABORT_HOOK
 	CALL	CHECK_USER_ABORT
 	RET	C
-	LD	A,(FE_BIT_T)
-	AND	03H
-	CALL	Z,SPIN_TICK
+	LD	A,(FE_IS_B9)
+	OR	A
+	LD	A,42			; Pass 1 (u=9): ~41% across 255 steps
+	JR	NZ,XM_PTK
+	LD	A,51			; Pass 2 (srv_pub): ~50% across 255
+XM_PTK:
+	CALL	KEX_PROG_STEP
 	ENDIF
 	; Extract bit t of FE_K -> A (0 or 1)
 	LD	A,(FE_BIT_T)
@@ -1597,56 +1639,396 @@ FA8_OK:
 	POP	HL
 	RET
 
-; FE_MUL: (BC) = (HL) * (DE) mod p using fast EXX + page-aligned QS table
+;==============================================================================
+; 1-Level Karatsuba Field Multiply & Square (Z180 MLT / Z80 QS + Row-Carry)
+; Scratch overlays idle SHA_W (256B, wiped by SEC_WIPE_TEMP):
+;   KM_S1(16), KM_S2(16), KM_P2(33), KM_CA(1), KM_CB(1), KM_DST/A/B(6) = 73B
+;==============================================================================
+KM_S1		EQU	SHA_W
+KM_S2		EQU	SHA_W + 16
+KM_P2		EQU	SHA_W + 32
+KM_CA		EQU	SHA_W + 65
+KM_CB		EQU	SHA_W + 66
+KM_DST		EQU	SHA_W + 67
+KM_A		EQU	SHA_W + 69
+KM_B		EQU	SHA_W + 71
+
+; FE_MUL: (BC) = (HL) * (DE) mod p via 1-level Karatsuba (three 16x16 muls)
 FE_MUL:
 	LD	(FE_DST),BC
 	LD	(FE_SRC1),HL
 	LD	(FE_SRC2),DE
-	; Zero 64-byte accumulator FE_PROD
-	LD	HL,FE_PROD
-	LD	BC,64
-	CALL	CRYPTO_WIPE
 
-	; Outer loop: i = 0..31 over FE_SRC1
+	; P0 = A0 * B0 -> FE_PROD[0..31]
+	LD	BC,FE_PROD
+	CALL	MUL16
+
+	; P1 = A1 * B1 -> FE_PROD[32..63]
+	LD	HL,(FE_SRC1)
+	LD	DE,16
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,(FE_SRC2)
+	LD	BC,16
+	ADD	HL,BC
+	EX	DE,HL			; HL = A1, DE = B1
+	LD	BC,FE_PROD + 32
+	CALL	MUL16
+
+	; S1 = A0 + A1 (16B) + carry KM_CA
+	LD	HL,(FE_SRC1)
+	LD	DE,KM_S1
+	CALL	KM_ADD16_HALVES
+	LD	(KM_CA),A
+
+	; S2 = B0 + B1 (16B) + carry KM_CB
+	LD	HL,(FE_SRC2)
+	LD	DE,KM_S2
+	CALL	KM_ADD16_HALVES
+	LD	(KM_CB),A
+
+	; KM_P2[0..31] = S1 * S2, KM_P2[32] = 0
+	LD	HL,KM_S1
+	LD	DE,KM_S2
+	LD	BC,KM_P2
+	CALL	MUL16
+	XOR	A
+	LD	(KM_P2 + 32),A
+
+	; Apply 1-bit carries: +ca*S2*2^128 + cb*S1*2^128 + (ca&cb)*2^256
+	LD	A,(KM_CA)
+	OR	A
+	JR	Z,KMM_NCA
+	LD	HL,KM_S2
+	CALL	KM_ADD16_P2HI
+KMM_NCA:
+	LD	A,(KM_CB)
+	OR	A
+	JR	Z,KM_COMBINE_FOLD
+	LD	HL,KM_S1
+	CALL	KM_ADD16_P2HI
+	LD	A,(KM_CA)
+	OR	A
+	JR	Z,KM_COMBINE_FOLD
+	LD	HL,KM_P2 + 32
+	INC	(HL)
+
+; Shared Karatsuba recombination:
+;   KM_P2[0..32] -= P0; KM_P2[0..32] -= P1; FE_PROD[16..63] += KM_P2[0..32]
+KM_COMBINE_FOLD:
+	LD	HL,FE_PROD
+	CALL	KM_SUB32_P2
+	LD	HL,FE_PROD + 32
+	CALL	KM_SUB32_P2
+
+	; Add 33B KM_P2[0..32] into FE_PROD[16..48], ripple carry into 49..63
+	LD	HL,FE_PROD + 16
+	LD	DE,KM_P2
+	LD	B,33
+	OR	A
+KMC_ADD:
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	DJNZ	KMC_ADD
+	JP	NC,FE_FOLD_PROD
+KMC_RIP:
+	INC	(HL)
+	JP	NZ,FE_FOLD_PROD
+	INC	HL
+	JR	KMC_RIP
+
+; KM_ADD16_HALVES: (DE)[0..15] = (HL)[0..15] + (HL+16)[0..15], ret A=carry(0/1)
+KM_ADD16_HALVES:
+	PUSH	DE
+	POP	IX
+	LD	E,L
+	LD	D,H
+	LD	BC,16
+	ADD	HL,BC			; HL = src + 16, DE = src
+	LD	B,16
+	OR	A
+KMAH_LP:
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(IX+0),A
+	INC	HL
+	INC	DE
+	INC	IX
+	DJNZ	KMAH_LP
+	LD	A,0
+	ADC	A,0
+	RET
+
+; KM_ADD16_P2HI: KM_P2[16..31] += (HL)[0..15], carry into KM_P2[32]
+KM_ADD16_P2HI:
+	LD	DE,KM_P2 + 16
+	LD	B,16
+	OR	A
+KMA2_LP:
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	KMA2_LP
+	RET	NC
+	LD	HL,KM_P2 + 32
+	INC	(HL)
+	RET
+
+; KM_SUB32_P2: KM_P2[0..32] -= (HL)[0..31]
+KM_SUB32_P2:
+	LD	DE,KM_P2
+	LD	B,32
+	OR	A
+KMS_LP:
+	LD	A,(DE)
+	SBC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	KMS_LP
+	RET	NC
+	LD	A,(DE)
+	DEC	A
+	LD	(DE),A
+	RET
+
+; MUL16: (BC)[0..31] = (HL)[0..15] * (DE)[0..15]
+MUL16:
+	LD	(KM_DST),BC
+	LD	(KM_A),HL
+	LD	(KM_B),DE
+	; Zero 32-byte destination
+	LD	H,B
+	LD	L,C
+	LD	D,B
+	LD	E,C
+	INC	DE
+	LD	(HL),0
+	LD	BC,31
+	LDIR
+	LD	A,(QS_READY)
+	BIT	1,A
+	JR	NZ,MUL16_Z180
+	JP	MUL16_Z80
+
+; MUL16_Z180: Hardware Z180 MLT BC + 4x-unrolled register row-carry (~87T/mul)
+MUL16_Z180:
 	XOR	A
 	LD	(FE_I),A
-FM_I_LP:
+MZ16_I:
 	LD	A,(FE_I)
 	LD	E,A
 	LD	D,0
-	LD	HL,(FE_SRC1)
+	LD	HL,(KM_A)
 	ADD	HL,DE
 	LD	A,(HL)
 	OR	A
-	JR	Z,FM_I_NEXT
-	; Set up main regs: D = QS_PG, E = a[i]
+	JR	Z,MZ16_IN
+	LD	HL,(KM_DST)
+	ADD	HL,DE			; HL = &dst[i]
+	LD	DE,(KM_B)		; DE = &b[0]
+	LD	C,16			; count = 16
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	CALL	ROW_MAC_Z180
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+MZ16_IN:
+	LD	A,(FE_I)
+	INC	A
+	LD	(FE_I),A
+	CP	16
+	JR	C,MZ16_I
+	RET
+
+; ROW_MAC_Z180: 4x-unrolled Z180 MLT BC row multiply-accumulate
+; Inputs: A = multiplier byte a_i, DE = &b[0], HL = &acc[0], C = count (1..32)
+; Stores final carry K into acc[count] (caller guarantees acc[count] == 0).
+ROW_MAC_Z180:
+	LD	(RM4_B0 + 1),A
+	LD	(RM4_B1 + 1),A
+	LD	(RM4_B2 + 1),A
+	LD	(RM4_B3 + 1),A
+	LD	(RM1_B + 1),A
+	LD	A,C
+	EXX
+	LD	C,A
+	AND	03H			; Shadow C' = count % 4
+	LD	B,C
+	LD	C,A
+	LD	A,B
+	SRL	A
+	SRL	A			; A = count / 4
+	LD	B,A			; Shadow B' = quad count
+	EXX
+	XOR	A
+	EX	AF,AF'			; A' = running carry K (0..255)
+	EXX
+	LD	A,B
+	OR	A
+	JR	Z,RMZ_TAIL_CHK
+RMZ_Q_LP:
+	EXX
+	; Byte 0 of quad
+	LD	A,(DE)
+	INC	DE
+	LD	C,A
+RM4_B0:	LD	B,0
+	DB	0EDH,4CH		; MLT BC (17T)
+	EX	AF,AF'
+	ADD	A,C
+	JR	NC,RM4_N0
+	INC	B
+RM4_N0:	ADD	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,B
+	ADC	A,0
+	EX	AF,AF'
+	; Byte 1 of quad
+	LD	A,(DE)
+	INC	DE
+	LD	C,A
+RM4_B1:	LD	B,0
+	DB	0EDH,4CH
+	EX	AF,AF'
+	ADD	A,C
+	JR	NC,RM4_N1
+	INC	B
+RM4_N1:	ADD	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,B
+	ADC	A,0
+	EX	AF,AF'
+	; Byte 2 of quad
+	LD	A,(DE)
+	INC	DE
+	LD	C,A
+RM4_B2:	LD	B,0
+	DB	0EDH,4CH
+	EX	AF,AF'
+	ADD	A,C
+	JR	NC,RM4_N2
+	INC	B
+RM4_N2:	ADD	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,B
+	ADC	A,0
+	EX	AF,AF'
+	; Byte 3 of quad
+	LD	A,(DE)
+	INC	DE
+	LD	C,A
+RM4_B3:	LD	B,0
+	DB	0EDH,4CH
+	EX	AF,AF'
+	ADD	A,C
+	JR	NC,RM4_N3
+	INC	B
+RM4_N3:	ADD	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,B
+	ADC	A,0
+	EX	AF,AF'
+	EXX
+	DJNZ	RMZ_Q_LP
+RMZ_TAIL_CHK:
+	LD	A,C			; Shadow C' = count % 4
+	OR	A
+	JR	Z,RMZ_FIN
+	LD	B,A
+RMZ_T_LP:
+	EXX
+	LD	A,(DE)
+	INC	DE
+	LD	C,A
+RM1_B:	LD	B,0
+	DB	0EDH,4CH
+	EX	AF,AF'
+	ADD	A,C
+	JR	NC,RM1_N
+	INC	B
+RM1_N:	ADD	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,B
+	ADC	A,0
+	EX	AF,AF'
+	EXX
+	DJNZ	RMZ_T_LP
+RMZ_FIN:
+	EXX				; Back to Main: HL = &acc[count]
+	EX	AF,AF'			; A = final carry K
+	LD	(HL),A
+	RET
+
+; MUL16_Z80: Z80 page-aligned Quarter-Square + single-register row-carry
+MUL16_Z80:
+	XOR	A
+	LD	(FE_I),A
+M816_I:
+	LD	A,(FE_I)
 	LD	E,A
+	LD	D,0
+	LD	HL,(KM_A)
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	JR	Z,M816_IN
+	LD	E,A			; Main E = a[i]
 	LD	A,(QS_PG)
-	LD	D,A
-	; Set up shadow regs: DE' = FE_SRC2, HL' = &FE_PROD[i], B' = 32
-	; Disable IM 1 during per-row EXX (~0.5 ms << 20 ms RomWBW tick)
+	LD	D,A			; Main D = QS_PG
 	IFNDEF	CRYPTO_FAR_RAM
 	DI
 	ENDIF
 	EXX
-	LD	DE,(FE_SRC2)
+	LD	DE,(KM_B)		; Shadow DE' = &b[0]
 	LD	A,(FE_I)
 	LD	L,A
 	LD	H,0
-	LD	BC,FE_PROD
-	ADD	HL,BC
-	LD	B,32
-FM_J_LP:
-	LD	A,(DE)			; A = b[j]
+	LD	BC,(KM_DST)
+	ADD	HL,BC			; Shadow HL' = &dst[i]
+	LD	B,16			; Shadow B' = 16
+	LD	C,0			; Shadow C' = row carry K (0..255)
+	CALL	ROW_MAC_Z80
+	LD	(HL),C			; dst[i+16] was 0 before this row
+	EXX				; Restore Main
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+M816_IN:
+	LD	A,(FE_I)
+	INC	A
+	LD	(FE_I),A
+	CP	16
+	JR	C,M816_I
+	RET
+
+; ROW_MAC_Z80: Shared Z80 QS row MAC loop (entered & exited in Shadow set)
+; Shadow: DE' = &b[j], HL' = &acc[idx], B' = count, C' = carry K (0..255)
+; Main:   D = QS_PG, E = multiplier byte
+ROW_MAC_Z80:
+RM8_J:
+	LD	A,(DE)
 	INC	DE
 	OR	A
-	JR	Z,FM_JZ
+	JR	Z,RM8_JZ
 	EXX				; Main: D=QS_PG, E=a[i]
 	LD	C,A			; C = b[j]
 	SUB	E
-	JR	NC,FM_DP
+	JR	NC,RM8_DP
 	NEG
-FM_DP:
+RM8_DP:
 	LD	L,A
 	LD	H,D
 	LD	B,(HL)			; B = QS_LO[diff]
@@ -1658,128 +2040,169 @@ FM_DP:
 	ADD	A,E
 	LD	L,A
 	LD	H,D
-	JR	NC,FM_NC1
+	JR	NC,RM8_NC1
 	INC	H
-FM_NC1:
+RM8_NC1:
 	LD	A,(HL)			; QS_LO[sum]
 	SUB	B			; A = prod_lo, CY = borrow
 	LD	C,A			; C = prod_lo
 	INC	H
 	INC	H
-	LD	A,(HL)			; A = QS_HI[sum] (CY untouched)
-	JR	NC,FM_NB
+	LD	A,(HL)			; QS_HI[sum]
+	JR	NC,RM8_NB
 	DEC	A
-FM_NB:
-	; Fast register-only prod_hi (A') / prod_lo (A) handoff across EXX
+RM8_NB:
 	EX	AF,AF'			; A = QS_HI[diff], A' = QS_HI[sum]-bor
 	LD	B,A
 	EX	AF,AF'			; A = QS_HI[sum]-bor
 	SUB	B			; A = prod_hi
 	EX	AF,AF'			; A' = prod_hi
 	LD	A,C			; A = prod_lo
-	EXX				; Shadow: HL=&acc[i+j], DE=&b[j+1], B=j
+	EXX				; Shadow: HL=&acc, C=K
+	ADD	A,C			; prod_lo + K
+	LD	C,0
+	JR	NC,RM8_NC2
+	INC	C
+RM8_NC2:
+	ADD	A,(HL)			; + acc[idx]
+	LD	(HL),A
+	INC	HL
+	LD	A,C
+	ADC	A,0			; cy1 + cy2 (0..2)
+	LD	C,A
+	EX	AF,AF'			; A = prod_hi
+	ADD	A,C			; next K (0..255)
+	LD	C,A
+	DJNZ	RM8_J
+	RET
+RM8_JZ:
+	LD	A,C			; b[j]==0: fold K into acc[idx]
 	ADD	A,(HL)
 	LD	(HL),A
-	INC	HL			; HL = &acc[i+j+1]
-	JR	NC,FM_NC1B
-	EX	AF,AF'			; A = prod_hi
-	SCF
-	ADC	A,(HL)
-	JR	FM_STH
-FM_NC1B:
-	EX	AF,AF'			; A = prod_hi
-	ADD	A,(HL)
-FM_STH:
-	LD	(HL),A
-	JR	NC,FM_NEXT_J
-	PUSH	HL
-FM_CARRY:
 	INC	HL
-	INC	(HL)
-	JR	Z,FM_CARRY
-	POP	HL
-	JR	FM_NEXT_J
-FM_JZ:
+	LD	A,0
+	ADC	A,0
+	LD	C,A
+	DJNZ	RM8_J
+	RET
+
+; FE_FOLD_PROD: Fold FE_PROD[32..63]*38 + FE_PROD[0..31] -> (FE_DST)[0..31]
+FE_FOLD_PROD:
+	LD	A,(QS_READY)
+	BIT	1,A
+	JR	Z,FE_FOLD_Z80
+	; Z180 fast fold directly into (FE_DST) using MLT BC (* 38)
+	LD	HL,(FE_DST)
+	LD	E,0			; E = carry (0..39)
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	EXX
+	LD	HL,FE_PROD		; Shadow HL' = &FE_PROD[i]
+	LD	DE,FE_PROD + 32		; Shadow DE' = &FE_PROD[i+32]
+	LD	B,32			; Shadow B' = 32
+FFZ_LP:
+	LD	A,(HL)			; lo = FE_PROD[i]
 	INC	HL
-FM_NEXT_J:
-	DJNZ	FM_J_LP
-	EXX				; Restore main set
+	EX	AF,AF'			; A' = lo
+	LD	A,(DE)			; u = FE_PROD[i+32]
+	INC	DE
+	EXX				; Main: HL=&dst[i], E=carry
+	LD	B,38
+	LD	C,A
+	DB	0EDH,4CH		; Z180 MLT BC -> 38 * u (0..9690)
+	LD	A,C
+	ADD	A,E			; prod_lo + carry
+	JR	NC,FFZ_NC1
+	INC	B			; B <= 38
+FFZ_NC1:
+	LD	E,A
+	EX	AF,AF'			; A = FE_PROD[i]
+	ADD	A,E
+	LD	(HL),A			; store dst[i]
+	INC	HL
+	LD	A,B
+	ADC	A,0			; next carry (0..39)
+	LD	E,A
+	EXX				; Shadow
+	DJNZ	FFZ_LP
+	EXX				; Back to Main: E = final carry (0..39)
 	IFNDEF	CRYPTO_FAR_RAM
 	EI
 	ENDIF
-FM_I_NEXT:
-	LD	A,(FE_I)
-	INC	A
-	LD	(FE_I),A
-	CP	32
-	JP	C,FM_I_LP
+	LD	A,E
+	JR	FE_FOLD_FINAL_C
 
-FE_FOLD_PROD:
-	; Fold upper 32B FE_PROD[32..63] * 38 into FE_PROD[0..31]
+FE_FOLD_Z80:
+	; Stack-free Z80 fold: HL=&FE_PROD[i], DE=&FE_PROD[i+32]
+	LD	HL,(FE_DST)
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	EXX
 	LD	HL,FE_PROD
 	LD	DE,FE_PROD + 32
-	LD	BC,0			; BC = running carry (0..39)
-	LD	A,32
-	LD	(FE_I),A
-FM_FOLD:
+	LD	BC,32 * 256 + 0		; B'=32, C'=carry (0..39)
+FF8_LP:
+	LD	A,(DE)			; u = FE_PROD[i+32]
+	INC	DE
+	EXX				; Main: HL=&dst[i]
 	PUSH	HL
-	PUSH	DE
-	; Compute HL = (*DE) * 38 + BC  (38 = 32 + 4 + 2)
-	LD	A,(DE)
 	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; 2u
-	PUSH	HL
+	LD	D,H
+	LD	E,L			; DE = 2u
 	ADD	HL,HL			; 4u
-	PUSH	HL
+	ADD	HL,DE			; 6u
+	EX	DE,HL			; DE = 6u, HL = 2u
+	ADD	HL,HL			; 4u
 	ADD	HL,HL			; 8u
 	ADD	HL,HL			; 16u
 	ADD	HL,HL			; 32u
-	POP	DE
-	ADD	HL,DE			; 36u
-	POP	DE
-	ADD	HL,DE			; 38u
-	ADD	HL,BC			; + carry_in
-	POP	DE
-	POP	BC			; BC = &FE_PROD[i]
-	LD	A,(BC)
-	ADD	A,L
-	LD	(BC),A
-	LD	A,H
-	ADC	A,0
-	LD	H,0
-	LD	L,A			; HL = next carry
-	PUSH	HL
-	LD	H,B
-	LD	L,C
+	ADD	HL,DE			; HL = 38u
+	EXX				; Shadow: HL=&FE_PROD[i], C=carry
+	LD	A,(HL)
 	INC	HL
-	INC	DE
-	POP	BC
-	LD	A,(FE_I)
-	DEC	A
-	LD	(FE_I),A
-	JR	NZ,FM_FOLD
-
-	; Copy FE_PROD[0..31] -> (FE_DST), then fold final carry C * 38
-	PUSH	BC
-	LD	HL,FE_PROD
-	LD	DE,(FE_DST)
-	LD	BC,32
-	LDIR
-	POP	BC			; C = final carry (0..39)
-	LD	L,C
+	EX	AF,AF'			; A' = FE_PROD[i]
+	LD	A,C			; A = carry
+	EXX				; Main: HL = 38u, A = carry
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE			; HL = 38u + carry
+	EX	AF,AF'			; A = FE_PROD[i]
+	ADD	A,L
+	LD	E,A			; E = result byte
+	LD	A,H
+	ADC	A,0			; A = next carry (0..39)
+	POP	HL			; HL = &dst[i]
+	LD	(HL),E
+	INC	HL
+	EXX				; Shadow
+	LD	C,A			; C' = next carry
+	DJNZ	FF8_LP
+	LD	A,C			; A = final carry (0..39)
+	EXX				; Restore Main
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+FE_FOLD_FINAL_C:
+	; Fold final carry A (0..39) * 38 into (FE_DST)[0..31]
+	OR	A
+	RET	Z
+	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; 2c
-	PUSH	HL
+	LD	D,H
+	LD	E,L			; DE = 2c
 	ADD	HL,HL			; 4c
-	PUSH	HL
-	ADD	HL,HL
-	ADD	HL,HL
+	ADD	HL,DE			; 6c
+	EX	DE,HL			; DE = 6c, HL = 2c
+	ADD	HL,HL			; 4c
+	ADD	HL,HL			; 8c
+	ADD	HL,HL			; 16c
 	ADD	HL,HL			; 32c
-	POP	DE
-	ADD	HL,DE			; 36c
-	POP	DE
-	ADD	HL,DE			; HL = 38 * c (0..1482)
+	ADD	HL,DE			; HL = 38*c (0..1482)
 	EX	DE,HL
 	LD	HL,(FE_DST)
 	LD	A,(HL)
@@ -1796,108 +2219,89 @@ FM_FC2:
 	INC	(HL)
 	RET	NZ
 	DJNZ	FM_FC2
-	; Wrap carry out of byte 31 -> +38 at byte 0
 	LD	HL,(FE_DST)
 	LD	A,38
 	JP	FE_ADD_U8
 
 ; FE_MUL_A24: (DE) = (HL) * 121665 (0x01DB41) mod p
+; Row 0: * 0x41, Row 1: * 0xDB, Row 2: * 0x01 (direct 32B add, zero muls!)
 FE_MUL_A24:
 	LD	(FE_DST),DE
 	LD	(FE_SRC1),HL
-	; Multiply 32B (HL) by 3-byte constant [41H, DBH, 01H]
+	; Zero 36-byte accumulator FE_PROD[0..35]
 	LD	HL,FE_PROD
-	LD	BC,36
-	CALL	CRYPTO_WIPE
-	LD	HL,CONST_A24
-	LD	(FE_SRC2),HL
-	; 3 outer bytes * 32 inner bytes (only 96 muls!)
-	XOR	A
-	LD	(FE_I),A
-FA24_I:
-	LD	A,(FE_I)
-	LD	E,A
-	LD	D,0
-	LD	HL,CONST_A24
-	ADD	HL,DE
-	LD	A,(HL)
-	LD	(FE_AI),A
+	LD	DE,FE_PROD + 1
+	LD	(HL),0
+	LD	BC,35
+	LDIR
+	LD	A,(QS_READY)
+	BIT	1,A
+	JR	Z,FA24_Z80
+	; Z180 fast A24: 2 hardware MLT rows (4x-unrolled) + 1 direct add
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	LD	A,41H
+	LD	HL,FE_PROD
+	LD	DE,(FE_SRC1)
+	LD	C,32
+	CALL	ROW_MAC_Z180
+	LD	A,0DBH
+	LD	HL,FE_PROD + 1
+	LD	DE,(FE_SRC1)
+	LD	C,32
+	CALL	ROW_MAC_Z180
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+	JR	FA24_ADD_HI
+FA24_Z80:
+	; Z80 fast A24: 2 QS row-carry rows + 1 direct add
+	LD	A,(QS_PG)
+	LD	D,A
+	LD	E,41H
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	EXX
+	LD	DE,(FE_SRC1)
+	LD	HL,FE_PROD
+	LD	B,32
+	LD	C,0
+	CALL	ROW_MAC_Z80
+	LD	(HL),C
+	EXX
+	LD	E,0DBH
+	EXX
+	LD	DE,(FE_SRC1)
+	LD	HL,FE_PROD + 1
+	LD	B,32
+	LD	C,0
+	CALL	ROW_MAC_Z80
+	LD	(HL),C
+	EXX
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+FA24_ADD_HI:
+	; Row 2 (* 0x01): FE_PROD[2..33] += src[0..31], carry into FE_PROD[34]
 	LD	HL,(FE_SRC1)
-	LD	(FE_PJ),HL
-	LD	HL,FE_PROD
-	ADD	HL,DE
-	LD	(FE_PACC),HL
-	LD	A,32
-	LD	(FE_J),A
-FA24_J:
-	LD	HL,(FE_PJ)
-	LD	C,(HL)
-	INC	HL
-	LD	(FE_PJ),HL
-	LD	A,C
+	LD	DE,FE_PROD + 2
+	LD	B,32
 	OR	A
-	JR	Z,FA24_JN
-	LD	A,(FE_AI)
-	LD	B,A
-	SUB	C
-	JR	NC,FA24_DP
-	NEG
-FA24_DP:
-	LD	L,A
-	LD	A,(QS_PG)
-	LD	H,A
-	LD	A,(HL)
-	LD	(FE_QL),A
-	INC	H
-	INC	H
-	LD	A,(HL)
-	LD	(FE_QH),A
-	LD	A,B
-	ADD	A,C
-	LD	L,A
-	LD	A,(QS_PG)
-	ADC	A,0
-	LD	H,A
-	LD	A,(HL)
-	LD	DE,FE_QL
-	EX	DE,HL
-	SUB	(HL)
-	LD	C,A
-	EX	DE,HL
-	INC	H
-	INC	H
-	LD	A,(HL)
-	LD	DE,FE_QH
-	EX	DE,HL
-	SBC	A,(HL)
-	LD	B,A
-	LD	HL,(FE_PACC)
-	LD	A,(HL)
-	ADD	A,C
-	LD	(HL),A
+FA24_A1:
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(DE),A
 	INC	HL
-	LD	A,(HL)
-	ADC	A,B
-	LD	(HL),A
-	JR	NC,FA24_JN
-FA24_C:
-	INC	HL
-	INC	(HL)
-	JR	Z,FA24_C
-FA24_JN:
-	LD	HL,(FE_PACC)
-	INC	HL
-	LD	(FE_PACC),HL
-	LD	A,(FE_J)
-	DEC	A
-	LD	(FE_J),A
-	JR	NZ,FA24_J
-	LD	A,(FE_I)
+	INC	DE
+	DJNZ	FA24_A1
+	JR	NC,FA24_FOLD
+	LD	A,(DE)
 	INC	A
-	LD	(FE_I),A
-	CP	3
-	JP	C,FA24_I
-	; Fold 3 overflow bytes FE_PROD[32..34] * 38 into FE_PROD[0..31]
+	LD	(DE),A
+FA24_FOLD:
+	; Copy FE_PROD[0..31] -> (FE_DST), fold FE_PROD[32..34] * 38
 	LD	HL,FE_PROD
 	LD	DE,(FE_DST)
 	LD	BC,32
@@ -1913,16 +2317,16 @@ FA24_FL:
 	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; 2u
-	PUSH	HL
+	LD	D,H
+	LD	E,L
 	ADD	HL,HL			; 4u
-	PUSH	HL
+	ADD	HL,DE			; 6u
+	EX	DE,HL
+	ADD	HL,HL
 	ADD	HL,HL
 	ADD	HL,HL
 	ADD	HL,HL			; 32u
-	POP	BC
-	ADD	HL,BC
-	POP	BC
-	ADD	HL,BC			; HL = 38*u
+	ADD	HL,DE			; HL = 38*u
 	POP	DE
 	PUSH	DE
 	EX	DE,HL
@@ -1936,7 +2340,6 @@ FA24_FL:
 	JR	NC,FA24_FN
 FA24_FC:
 	INC	HL
-	; Check if HL reached (FE_DST)+32
 	PUSH	HL
 	LD	DE,(FE_DST)
 	OR	A
@@ -1961,17 +2364,65 @@ FA24_FN:
 	DJNZ	FA24_FL
 	RET
 
-; FE_SQ: (BC) = (HL)^2 mod p using symmetry (496 muls + 32 diag lookups)
+; FE_SQ: (BC) = (HL)^2 mod p
+; Z180: Direct 32x32 symmetric MLT square (beats Karatsuba by ~20K T-states!)
+; Z80:  1-level Karatsuba (three 16x16 QS squares)
 FE_SQ:
 	LD	(FE_DST),BC
 	LD	(FE_SRC1),HL
+	LD	A,(QS_READY)
+	BIT	1,A
+	JP	NZ,FE_SQ_Z180
+
+	; Z80 Karatsuba: P0 = A0^2 -> FE_PROD[0..31]
+	LD	BC,FE_PROD
+	CALL	SQ16_Z80_ENTRY
+
+	; P1 = A1^2 -> FE_PROD[32..63]
+	LD	HL,(FE_SRC1)
+	LD	DE,16
+	ADD	HL,DE
+	LD	BC,FE_PROD + 32
+	CALL	SQ16_Z80_ENTRY
+
+	; S1 = A0 + A1 (16B) + carry KM_CA
+	LD	HL,(FE_SRC1)
+	LD	DE,KM_S1
+	CALL	KM_ADD16_HALVES
+	LD	(KM_CA),A
+
+	; KM_P2[0..31] = S1^2, KM_P2[32] = 0
+	LD	HL,KM_S1
+	LD	BC,KM_P2
+	CALL	SQ16_Z80_ENTRY
+	XOR	A
+	LD	(KM_P2 + 32),A
+
+	; If KM_CA == 1: KM_P2[16..32] += 2 * S1 + 2^128
+	LD	A,(KM_CA)
+	OR	A
+	JR	Z,FSQ_DONE_CA
+	LD	HL,KM_S1
+	CALL	KM_ADD16_P2HI
+	LD	HL,KM_S1
+	CALL	KM_ADD16_P2HI
+	LD	HL,KM_P2 + 32
+	INC	(HL)
+FSQ_DONE_CA:
+	JP	KM_COMBINE_FOLD
+
+; FE_SQ_Z180: Direct 32x32 symmetric square with 4x-unrolled Z180 MLT BC
+FE_SQ_Z180:
+	; Zero 64-byte FE_PROD
 	LD	HL,FE_PROD
-	LD	BC,64
-	CALL	CRYPTO_WIPE
-	; 1. Off-diagonal products: i = 0..30, j = i+1..31
+	LD	DE,FE_PROD + 1
+	LD	(HL),0
+	LD	BC,63
+	LDIR
+	; 1. Off-diagonal rows: i = 0..30, j = i+1..31
 	XOR	A
 	LD	(FE_I),A
-FSQ_I_LP:
+SQ32Z_I:
 	LD	A,(FE_I)
 	LD	E,A
 	LD	D,0
@@ -1979,139 +2430,178 @@ FSQ_I_LP:
 	ADD	HL,DE
 	LD	A,(HL)
 	OR	A
-	JR	Z,FSQ_I_NEXT
+	JR	Z,SQ32Z_IN
+	INC	HL			; HL = &src[i+1]
+	EX	DE,HL			; DE = &src[i+1]
+	LD	C,L			; C = i
+	LD	L,C
+	ADD	A,0			; A = a[i] (save in B temporarily)
+	LD	B,A
+	LD	A,C
+	ADD	A,A
+	INC	A			; 2*i + 1
+	LD	L,A
+	LD	H,0
+	PUSH	DE
+	LD	DE,FE_PROD
+	ADD	HL,DE			; HL = &FE_PROD[2*i+1]
+	POP	DE
+	LD	A,31
+	SUB	C
+	LD	C,A			; C = 31 - i (1..31)
+	LD	A,B			; A = a[i]
+	IFNDEF	CRYPTO_FAR_RAM
+	DI
+	ENDIF
+	CALL	ROW_MAC_Z180
+	IFNDEF	CRYPTO_FAR_RAM
+	EI
+	ENDIF
+SQ32Z_IN:
+	LD	A,(FE_I)
+	INC	A
+	LD	(FE_I),A
+	CP	31
+	JR	C,SQ32Z_I
+	; 2. Double 64-byte off-diagonal sum
+	LD	HL,FE_PROD
+	LD	B,64
+	OR	A
+SQ32Z_DBL:
+	RL	(HL)
+	INC	HL
+	DJNZ	SQ32Z_DBL
+	; 3. Add 32 diagonal squares using MLT BC
+	LD	DE,(FE_SRC1)
+	LD	HL,FE_PROD
+	LD	A,32
+	LD	(FE_I),A
+SQ32Z_DIAG:
+	LD	A,(DE)
+	INC	DE
+	OR	A
+	JR	Z,SQ32Z_D0
+	LD	B,A
+	LD	C,A
+	DB	0EDH,4CH		; Z180 MLT BC -> a[i]^2 (17T)
+	LD	A,(HL)
+	ADD	A,C
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	ADC	A,B
+	LD	(HL),A
+	JR	NC,SQ32Z_D1
+	PUSH	HL
+SQ32Z_DC:
+	INC	HL
+	INC	(HL)
+	JR	Z,SQ32Z_DC
+	POP	HL
+	JR	SQ32Z_D1
+SQ32Z_D0:
+	INC	HL
+SQ32Z_D1:
+	INC	HL
+	LD	A,(FE_I)
+	DEC	A
+	LD	(FE_I),A
+	JR	NZ,SQ32Z_DIAG
+	JP	FE_FOLD_PROD
+
+; SQ16_Z80_ENTRY: (BC)[0..31] = (HL)[0..15]^2 (Z80 QS)
+SQ16_Z80_ENTRY:
+	LD	(KM_DST),BC
+	LD	(KM_A),HL
+	LD	H,B
+	LD	L,C
+	LD	D,B
+	LD	E,C
+	INC	DE
+	LD	(HL),0
+	LD	BC,31
+	LDIR
+
+; SQ16_Z80: Z80 QS off-diagonal row-carry + double + QS diagonal
+SQ16_Z80:
+	XOR	A
+	LD	(FE_I),A
+SQ8_I:
+	LD	A,(FE_I)
 	LD	E,A
+	LD	D,0
+	LD	HL,(KM_A)
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	JR	Z,SQ8_IN
+	LD	E,A			; Main E = a[i]
 	LD	A,(QS_PG)
-	LD	D,A
+	LD	D,A			; Main D = QS_PG
 	IFNDEF	CRYPTO_FAR_RAM
 	DI
 	ENDIF
 	EXX
 	LD	A,(FE_I)
 	INC	A
-	LD	C,A			; C = i + 1
+	LD	C,A			; i + 1
 	LD	B,0
-	LD	HL,(FE_SRC1)
+	LD	HL,(KM_A)
 	ADD	HL,BC
-	EX	DE,HL			; DE' = &a[i+1]
+	EX	DE,HL			; Shadow DE' = &a[i+1]
 	LD	A,(FE_I)
 	ADD	A,A
 	INC	A			; 2*i + 1
 	LD	L,A
 	LD	H,0
-	LD	BC,FE_PROD
-	ADD	HL,BC			; HL' = &FE_PROD[2*i+1]
+	LD	BC,(KM_DST)
+	ADD	HL,BC			; Shadow HL' = &dst[2*i+1]
 	LD	A,(FE_I)
 	LD	C,A
-	LD	A,31
+	LD	A,15
 	SUB	C
-	LD	B,A			; B' = 31 - i
-FSQ_J_LP:
-	LD	A,(DE)
-	INC	DE
-	OR	A
-	JR	Z,FSQ_JZ
-	EXX
-	LD	C,A
-	SUB	E
-	JR	NC,FSQ_DP
-	NEG
-FSQ_DP:
-	LD	L,A
-	LD	H,D
-	LD	B,(HL)
-	INC	H
-	INC	H
-	LD	A,(HL)
-	EX	AF,AF'
-	LD	A,C
-	ADD	A,E
-	LD	L,A
-	LD	H,D
-	JR	NC,FSQ_NC1
-	INC	H
-FSQ_NC1:
-	LD	A,(HL)
-	SUB	B
-	LD	C,A
-	INC	H
-	INC	H
-	LD	A,(HL)
-	JR	NC,FSQ_NB
-	DEC	A
-FSQ_NB:
-	EX	AF,AF'
-	LD	B,A
-	EX	AF,AF'
-	SUB	B
-	EX	AF,AF'
-	LD	A,C
-	EXX
-	ADD	A,(HL)
-	LD	(HL),A
-	INC	HL
-	JR	NC,FSQ_NC1B
-	EX	AF,AF'
-	SCF
-	ADC	A,(HL)
-	JR	FSQ_STH
-FSQ_NC1B:
-	EX	AF,AF'
-	ADD	A,(HL)
-FSQ_STH:
-	LD	(HL),A
-	JR	NC,FSQ_NEXT_J
-	PUSH	HL
-FSQ_CARRY:
-	INC	HL
-	INC	(HL)
-	JR	Z,FSQ_CARRY
-	POP	HL
-	JR	FSQ_NEXT_J
-FSQ_JZ:
-	INC	HL
-FSQ_NEXT_J:
-	DJNZ	FSQ_J_LP
+	LD	B,A			; Shadow B' = 15 - i
+	LD	C,0			; Shadow C' = carry K (0..255)
+	CALL	ROW_MAC_Z80
+	LD	(HL),C			; dst[i+16] was 0 before this row
 	EXX
 	IFNDEF	CRYPTO_FAR_RAM
 	EI
 	ENDIF
-FSQ_I_NEXT:
+SQ8_IN:
 	LD	A,(FE_I)
 	INC	A
 	LD	(FE_I),A
-	CP	31
-	JP	C,FSQ_I_LP
-
-	; 2. Double off-diagonal sum in FE_PROD[0..63] (shift left 1 bit)
-	LD	HL,FE_PROD
-	LD	B,64
+	CP	15
+	JR	C,SQ8_I
+	; Double 32-byte off-diagonal sum
+	LD	HL,(KM_DST)
+	LD	B,32
 	OR	A
-FSQ_DBL:
+SQ8_DBL:
 	RL	(HL)
 	INC	HL
-	DJNZ	FSQ_DBL
-
-	; 3. Add 32 diagonal squares: a[i]^2 = QS[2 * a[i]] at FE_PROD[2*i]
-	LD	DE,(FE_SRC1)
-	LD	HL,FE_PROD
-	LD	B,32
-FSQ_DIAG:
+	DJNZ	SQ8_DBL
+	; Add 16 diagonal squares a[i]^2 = QS[2*a[i]]
+	LD	DE,(KM_A)
+	LD	HL,(KM_DST)
+	LD	B,16
+SQ8_DIAG:
 	PUSH	BC
 	PUSH	HL
 	LD	A,(DE)
 	INC	DE
 	OR	A
-	JR	Z,FSQ_D0
-	ADD	A,A			; L = (2*a[i]) & FF, CY = a[i]>=128
+	JR	Z,SQ8_D0
+	ADD	A,A
 	LD	L,A
 	LD	A,(QS_PG)
 	ADC	A,0
 	LD	H,A
-	LD	C,(HL)			; C = sq_lo
+	LD	C,(HL)
 	INC	H
 	INC	H
-	LD	B,(HL)			; B = sq_hi
+	LD	B,(HL)
 	POP	HL
 	PUSH	HL
 	LD	A,(HL)
@@ -2121,22 +2611,33 @@ FSQ_DIAG:
 	LD	A,(HL)
 	ADC	A,B
 	LD	(HL),A
-	JR	NC,FSQ_D0
-FSQ_DC:
+	JR	NC,SQ8_D0
+SQ8_DC:
 	INC	HL
 	INC	(HL)
-	JR	Z,FSQ_DC
-FSQ_D0:
+	JR	Z,SQ8_DC
+SQ8_D0:
 	POP	HL
 	INC	HL
 	INC	HL
 	POP	BC
-	DJNZ	FSQ_DIAG
-	JP	FE_FOLD_PROD
+	DJNZ	SQ8_DIAG
+	RET
 
 ; FE_SQ_N: Square FE_A in-place B times (using FE_B as temp)
 FE_SQ_N:
+	IFDEF	GIT_ABORT_HOOK
+	LD	A,(USER_ABORT)
+	OR	A
+	RET	NZ
+	ENDIF
 	PUSH	BC
+	IFDEF	GIT_ABORT_HOOK
+	CALL	CHECK_USER_ABORT
+	JR	C,FSN_ABORT
+	LD	A,5			; ~4-5% across 250 squarings in FE_INV
+	CALL	KEX_PROG_STEP
+	ENDIF
 	LD	HL,FE_A
 	LD	BC,FE_B
 	CALL	FE_SQ
@@ -2147,6 +2648,11 @@ FE_SQ_N:
 	POP	BC
 	DJNZ	FE_SQ_N
 	RET
+	IFDEF	GIT_ABORT_HOOK
+FSN_ABORT:
+	POP	BC
+	RET
+	ENDIF
 
 ; FE_INV_Z2: Compute FE_A = FE_Z2^(2^255 - 21) mod p (255 sq + 11 muls)
 FE_INV_Z2:
