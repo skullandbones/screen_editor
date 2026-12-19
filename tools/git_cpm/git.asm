@@ -124,6 +124,7 @@ START:
 	LD	(SEC_ENT_POS),A
 	LD	(SEC_ENT_CTR),A
 	LD	(USER_ABORT),A
+	LD	(KEX_PROG_ACTIVE),A
 	CALL	DETECT_CUR_DU
 
 	; Copy CP/M command tail from 0080H before any BDOS DMA overwrites it
@@ -6066,6 +6067,7 @@ DO_SEC_KEYEX:
 DSK_NO_PSK:
 	LD	DE,MSG_SEC_KEX
 	CALL	PRINT_Z
+	CALL	KEX_PROG_START
 	; Generate 32B ephemeral client private key & 16B client nonce
 	LD	DE,SEC_CLI_PRIV
 	CALL	CRYPTO_GEN_RAND32
@@ -6184,6 +6186,7 @@ DSK_NO_PSK:
 	LD	(SEC_RX_SEQ+2),HL
 	LD	A,1
 	LD	(SEC_ACTIVE),A
+	CALL	KEX_PROG_DONE
 	; Display Host ID TOFU fingerprint
 	LD	DE,MSG_HOST_ID
 	CALL	PRINT_Z
@@ -11896,8 +11899,11 @@ SPN_DRAW:
 	POP	AF
 	RET
 
-; SPIN_CLEAR: Erase active spinner (BS, SPACE, BS) and restore cursor (CSI ?25h)
+; SPIN_CLEAR: Erase active spinner or KEX countdown and restore cursor
 SPIN_CLEAR:
+	LD	A,(KEX_PROG_ACTIVE)
+	OR	A
+	CALL	NZ,KEX_PROG_CLEAR
 	LD	A,(SPIN_ACTIVE)
 	OR	A
 	RET	Z
@@ -11916,6 +11922,146 @@ SPIN_CLEAR:
 	POP	DE
 	POP	AF
 	RET
+
+; KEX_PROG_START: Initialize unified 100->0 countdown on current console line
+KEX_PROG_START:
+	PUSH	AF
+	PUSH	DE
+	LD	A,1
+	LD	(KEX_PROG_ACTIVE),A
+	LD	A,100
+	LD	(KEX_PCT),A
+	XOR	A
+	LD	(KEX_ACC),A
+	LD	DE,STR_CUR_HIDE
+	CALL	SPIN_PUTZ
+	LD	A,100
+	CALL	KEX_PUT_DEC3
+	POP	DE
+	POP	AF
+	RET
+
+; KEX_PROG_STEP: Advance weighted KEX progress by A/256 ticks; redraw 100->0
+; Preserves AF, BC, DE, HL.
+KEX_PROG_STEP:
+	PUSH	AF
+	LD	A,(KEX_PROG_ACTIVE)
+	OR	A
+	JR	Z,KPS_RET0
+	POP	AF
+	PUSH	AF
+	PUSH	HL
+	LD	HL,KEX_ACC
+	ADD	A,(HL)
+	LD	(HL),A
+	JR	NC,KPS_RET1
+	LD	HL,KEX_PCT
+	LD	A,(HL)
+	OR	A
+	JR	Z,KPS_RET1
+	DEC	A
+	LD	(HL),A
+	PUSH	BC
+	PUSH	DE
+	CALL	KEX_PUT_BS3
+	LD	A,(KEX_PCT)
+	CALL	KEX_PUT_DEC3
+	POP	DE
+	POP	BC
+KPS_RET1:
+	POP	HL
+KPS_RET0:
+	POP	AF
+	RET
+
+; KEX_PROG_DONE: Replace countdown with "done", restore cursor, emit CRLF
+KEX_PROG_DONE:
+	LD	A,(KEX_PROG_ACTIVE)
+	OR	A
+	RET	Z
+	PUSH	AF
+	PUSH	DE
+	XOR	A
+	LD	(KEX_PROG_ACTIVE),A
+	CALL	KEX_PUT_BS3
+	LD	DE,STR_KEX_DONE
+	CALL	SPIN_PUTZ
+	LD	DE,STR_CUR_SHOW
+	CALL	SPIN_PUTZ
+	LD	A,0DH
+	CALL	CON_PUTC
+	LD	A,0AH
+	CALL	CON_PUTC
+	POP	DE
+	POP	AF
+	RET
+
+; KEX_PROG_CLEAR: Abort/error cleanup (erase 3-char countdown, restore cursor)
+KEX_PROG_CLEAR:
+	LD	A,(KEX_PROG_ACTIVE)
+	OR	A
+	RET	Z
+	PUSH	AF
+	PUSH	DE
+	XOR	A
+	LD	(KEX_PROG_ACTIVE),A
+	CALL	KEX_PUT_BS3
+	LD	DE,STR_KEX_CLR
+	CALL	SPIN_PUTZ
+	LD	DE,STR_CUR_SHOW
+	CALL	SPIN_PUTZ
+	LD	A,0DH
+	CALL	CON_PUTC
+	LD	A,0AH
+	CALL	CON_PUTC
+	POP	DE
+	POP	AF
+	RET
+
+KEX_PUT_BS3:
+	LD	A,08H
+	CALL	CON_PUTC
+	LD	A,08H
+	CALL	CON_PUTC
+	LD	A,08H
+	JP	CON_PUTC
+
+; KEX_PUT_DEC3: Emit A (0..100) right-aligned in 3 chars ("100", " 99", "  0")
+KEX_PUT_DEC3:
+	CP	100
+	JR	NZ,KPD_LT100
+	LD	A,'1'
+	CALL	CON_PUTC
+	LD	A,'0'
+	CALL	CON_PUTC
+	LD	A,'0'
+	JP	CON_PUTC
+KPD_LT100:
+	PUSH	AF
+	LD	A,' '
+	CALL	CON_PUTC
+	POP	AF
+	LD	B,'0'
+KPD_TENS:
+	CP	10
+	JR	C,KPD_ONES
+	SUB	10
+	INC	B
+	JR	KPD_TENS
+KPD_ONES:
+	PUSH	AF
+	LD	A,B
+	CP	'0'
+	JR	NZ,KPD_PT
+	LD	A,' '
+KPD_PT:
+	CALL	CON_PUTC
+	POP	AF
+	ADD	A,'0'
+	JP	CON_PUTC
+
+STR_KEX_DONE:	DB	"done",0
+STR_KEX_CLR:	DB	"   ",08H,08H,08H,0
 
 ; SPIN_PUTZ: Emit NUL-terminated string at DE via CON_PUTC (no SPIN_CLEAR)
 SPIN_PUTZ:
@@ -12787,7 +12933,7 @@ MSG_DRV_ERR2:	DB	"] is bound to ",0
 MSG_DRV_ERR3:	DB	" (currently on ",0
 MSG_DRV_ERR4:	DB	"). Switch to ",0
 MSG_DRV_ERR5:	DB	" first.",0DH,0AH,0
-MSG_SEC_KEX:	DB	"Securing link (X25519)...",0DH,0AH,0
+MSG_SEC_KEX:	DB	"Securing link (X25519)... ",0
 MSG_HOST_ID:	DB	"Host ID: ",0
 MSG_SEC_PROOF:	DB	"Error: Host key verification failed!",0DH,0AH,0
 MSG_SEC_FAIL:	DB	"Error: Secure key exchange failed.",0DH,0AH,0
@@ -12968,6 +13114,9 @@ WT_TOK1:	DS	16,0
 WT_TOK2:	DS	8,0
 WT_BRANCH:	DS	36,0
 USER_ABORT:	DB	0
+KEX_PROG_ACTIVE: DB	0
+KEX_PCT:	DB	0
+KEX_ACC:	DB	0
 
 	DEFINE	GIT_ABORT_HOOK
 	INCLUDE	"git_version.inc"

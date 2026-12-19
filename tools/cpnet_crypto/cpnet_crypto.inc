@@ -1356,9 +1356,13 @@ XM_LADDER:
 	IFDEF	GIT_ABORT_HOOK
 	CALL	CHECK_USER_ABORT
 	RET	C
-	LD	A,(FE_BIT_T)
-	AND	03H
-	CALL	Z,SPIN_TICK
+	LD	A,(FE_IS_B9)
+	OR	A
+	LD	A,42			; Pass 1 (u=9): ~41% across 255 steps
+	JR	NZ,XM_PTK
+	LD	A,51			; Pass 2 (srv_pub): ~50% across 255
+XM_PTK:
+	CALL	KEX_PROG_STEP
 	ENDIF
 	; Extract bit t of FE_K -> A (0 or 1)
 	LD	A,(FE_BIT_T)
@@ -2622,7 +2626,18 @@ SQ8_D0:
 
 ; FE_SQ_N: Square FE_A in-place B times (using FE_B as temp)
 FE_SQ_N:
+	IFDEF	GIT_ABORT_HOOK
+	LD	A,(USER_ABORT)
+	OR	A
+	RET	NZ
+	ENDIF
 	PUSH	BC
+	IFDEF	GIT_ABORT_HOOK
+	CALL	CHECK_USER_ABORT
+	JR	C,FSN_ABORT
+	LD	A,5			; ~4-5% across 250 squarings in FE_INV
+	CALL	KEX_PROG_STEP
+	ENDIF
 	LD	HL,FE_A
 	LD	BC,FE_B
 	CALL	FE_SQ
@@ -2633,6 +2648,11 @@ FE_SQ_N:
 	POP	BC
 	DJNZ	FE_SQ_N
 	RET
+	IFDEF	GIT_ABORT_HOOK
+FSN_ABORT:
+	POP	BC
+	RET
+	ENDIF
 
 ; FE_INV_Z2: Compute FE_A = FE_Z2^(2^255 - 21) mod p (255 sq + 11 muls)
 FE_INV_Z2:
