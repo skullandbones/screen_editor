@@ -386,6 +386,10 @@ class MuxBridge:
                     self._con_buf.extend(con_out)
 
     def write_console(self, data: bytes, delay: float = 0.015) -> None:
+        if delay <= 0:
+            with self._write_lock:
+                os.write(self._fd, data)
+            return
         for b in data:
             with self._write_lock:
                 os.write(self._fd, bytes([b]))
@@ -635,13 +639,27 @@ def main() -> int:
             print("[+] Step 2: RomWBW booted and Unit 1 tunnel active.",
                   flush=True)
 
-            print("[*] Step 3: Running GIT INIT SECDEMO (X25519 + scrypt + "
-                  "FMT=0x82)...", flush=True)
+            print("[*] Step 3: Enabling GIT ENCRYPT ON and running GIT INIT "
+                  "SECDEMO (X25519 + scrypt + FMT=0x82)...", flush=True)
+            bridge.write_console(b"GIT ENCRYPT ON\r")
+            out_enc = bridge.read_console_until(b"C>", timeout=15.0)
+            if b"ON" not in out_enc:
+                print(f"[-] Step 3: GIT ENCRYPT ON failed. "
+                      f"Buffer: {repr(out_enc)}", flush=True)
+                return 1
             bridge.write_console(b"GIT INIT SECDEMO\r")
             out_kex = bridge.read_console_until(b"Git user:", timeout=120.0)
             if b"Git user:" not in out_kex:
                 print(f"[-] Step 3: X25519 keyex / Git user prompt failed. "
                       f"Buffer: {repr(out_kex)}", flush=True)
+                return 1
+            if (b"Securing link (X25519)... " not in out_kex
+                    or b"\x1b[?25l100" not in out_kex
+                    or b"\x08\x08\x08 50" not in out_kex
+                    or b"\x08\x08\x08  0" not in out_kex
+                    or b"\x08\x08\x08done\x1b[?25h\r\n" not in out_kex):
+                print("[-] Step 3: GIT.COM 100->0 countdown missing/malformed. "
+                      f"Buffer: {repr(out_kex[-300:])}", flush=True)
                 return 1
             if expected_fp.encode("ascii") not in out_kex:
                 print(f"[-] Step 3: Host ID '{expected_fp}' not displayed. "
@@ -751,6 +769,13 @@ def main() -> int:
                 print(f"[-] Step 7: TERM.PRL X25519/Login modal failed. "
                       f"Buffer: {repr(out_tm[-300:])}", flush=True)
                 return 1
+            if (b"Securing connection (X25519)..." not in out_tm
+                    or b"100" not in out_tm
+                    or b" 50" not in out_tm
+                    or b"  0" not in out_tm):
+                print("[-] Step 7: TERM.PRL 100->0 countdown missing. "
+                      f"Buffer: {repr(out_tm[:300])}", flush=True)
+                return 1
             if expected_fp.encode("ascii") not in out_tm:
                 print(f"[-] Step 7: Host ID '{expected_fp}' missing in "
                       f"TERM.PRL modal! Buffer: {repr(out_tm[-300:])}",
@@ -840,15 +865,23 @@ def main() -> int:
 
             print("[*] Step 8: Launching GIT.PRL (32KB Far RAM) for "
                   "encrypted Git TUI...", flush=True)
-            time.sleep(0.2)
-            bridge.write_console(b"\x10")
-            out_pm2 = bridge.read_console_until(b"GIT", timeout=10.0)
+            # TERM.PRL has CAP_MODAL_UI so SE.COM redraws the editor and
+            # automatically re-opens the Ctrl+P popup upon return.
+            out_pm2 = out_ret
+            if b"[ESC]=Exit" not in out_pm2:
+                out_pm2 += bridge.read_console_until(
+                    b"[ESC]=Exit", timeout=10.0
+                )
             if b"GIT" not in out_pm2:
                 print(f"[-] Step 8: GIT not in Plugin Manager. "
                       f"Buffer: {repr(out_pm2[-250:])}", flush=True)
                 return 1
-            # Move cursor down 1 row (SLOT0=TERM -> SLOT1=GIT) and launch
-            bridge.write_console(b"\x1b[B\r")
+            time.sleep(0.2)
+            # Select SLOT1=GIT by slot digit '1' (immune to -f ESC timing)
+            # and launch on Enter
+            bridge.write_console(b"1")
+            bridge.read_console_until(b"[ESC]=Exit", timeout=5.0)
+            bridge.write_console(b"\r")
             out_gl = bridge.read_console_until(
                 b"[Enter]=Login", timeout=120.0
             )
@@ -856,6 +889,13 @@ def main() -> int:
                     or b"[Enter]=Login" not in out_gl):
                 print(f"[-] Step 8: GIT.PRL X25519/Login modal failed. "
                       f"Buffer: {repr(out_gl[-300:])}", flush=True)
+                return 1
+            if (b"Securing connection (X25519)..." not in out_gl
+                    or b"100" not in out_gl
+                    or b" 50" not in out_gl
+                    or b"  0" not in out_gl):
+                print("[-] Step 8: GIT.PRL 100->0 countdown missing. "
+                      f"Buffer: {repr(out_gl[:300])}", flush=True)
                 return 1
             if expected_fp.encode("ascii") not in out_gl:
                 print(f"[-] Step 8: Host ID '{expected_fp}' missing in "
