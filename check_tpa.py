@@ -290,14 +290,17 @@ def analyze_plugin_file(filepath, tpa_slot_size=5120):
         (tpa_headroom < 0) if (can_tpa or sz_class == "4K") else False
     )
 
-    # Far RAM storage footprint
-    if sz_class == "4K" and not is_ovl:
-        payload_sz = prog_size + bitmap_sz
+    # Far RAM slot footprint:
+    # - Runtime (256B header + code + BSS) must fit within slot_limit for all
+    #   classes (protects adjacent sub-allocated slots & 0x8000 Common RAM).
+    # - In-place PRL load (256B header + code + bitmap) must fit within
+    #   slot_limit for 4K/8K PRL plugins (NextCPM 8KB Slot 3 relocation).
+    far_runtime = 256 + prog_size + bss_size
+    if slot_limit <= 8192 and not is_ovl:
+        far_reloc = 256 + prog_size + bitmap_sz
+        far_needed = max(far_runtime, far_reloc)
     else:
-        payload_sz = prog_size
-
-    payload_sectors = (payload_sz + 127) // 128
-    far_needed = 256 + payload_sectors * 128
+        far_needed = far_runtime
     far_headroom = slot_limit - far_needed
     far_overflow = far_headroom < 0
 
@@ -590,12 +593,12 @@ def format_human_report(res, verbose=False, no_color=False):
     lines.append(verdict)
     lines.append("=" * 80)
 
-    # Multi-environment comparison table (width <= 75 chars)
+    # Multi-environment comparison table (width = 70 chars)
     tbl_border = (
-        "  +----------------------+----------+---------+-----------+--------+"
+        "  +----------------------+----------+----------+------------+--------+"
     )
     tbl_hdr = (
-        "  | Environment          | BDOS Top | TPA Max | Headroom  | Status |"
+        "  | Environment          | BDOS Top | TPA Max  | Headroom   | Status |"
     )
     lines.append("")
     lines.append(f"  {c_bold}Target Environment Compatibility Matrix:{c_reset}")
@@ -603,7 +606,7 @@ def format_human_report(res, verbose=False, no_color=False):
     lines.append(tbl_hdr)
     lines.append(tbl_border)
     for env in res["environments"]:
-        e_sign = "+" if env["headroom_bytes"] >= 0 else ""
+        hr_str = f"{env['headroom_bytes']:+,d} B"
         e_stat = (
             f"{c_green}PASS{c_reset}"
             if env["status"] == "PASS"
@@ -614,8 +617,8 @@ def format_human_report(res, verbose=False, no_color=False):
             f"  | {env['name']:<19}{tag}| "
             f"{env['bdos_entry_hex']:<8} | "
             f"{env['tpa_limit_kb']:>5.2f} KB | "
-            f"{e_sign}{env['headroom_bytes']:>7,d} B | "
-            f"  {e_stat}  |"
+            f"{hr_str:>10} | "
+            f" {e_stat}  |"
         )
         lines.append(line)
     lines.append(tbl_border)
@@ -624,12 +627,12 @@ def format_human_report(res, verbose=False, no_color=False):
 
     if res.get("plugins"):
         p_border = (
-            "  +----------------+------+-------+-------+-------+"
-            "--------------+--------------+--------+"
+            "  +--------------+-----+-----+---------+---------+"
+            "-----------+-----------+------+"
         )
         p_hdr = (
-            "  | Plugin Binary  | Type | Class | Code  | BSS   |"
-            " TPA Headroom | Far Headroom | Status |"
+            "  | Plugin       | Typ | Cls | Code    | BSS     |"
+            " TPA Free  | Far Free  | Stat |"
         )
         lines.append("")
         lines.append(
@@ -646,11 +649,11 @@ def format_human_report(res, verbose=False, no_color=False):
         lines.append(p_border)
         for p in res["plugins"]:
             tpa_str = (
-                f"{p['tpa_headroom']:+d} B"
+                f"{p['tpa_headroom']:+,d} B"
                 if (p["can_tpa"] or p["class"] == "4K")
                 else "N/A (Far)"
             )
-            far_str = f"{p['far_headroom']:+d} B"
+            far_str = f"{p['far_headroom']:+,d} B"
             p_stat = (
                 f"{c_green}PASS{c_reset}"
                 if p["status"] == "PASS"
@@ -659,9 +662,9 @@ def format_human_report(res, verbose=False, no_color=False):
             code_str = f"{p['prog_size']:,d}B"
             bss_str = f"{p['bss_size']:,d}B"
             line = (
-                f"  | {p['file']:<14} | {p['type']:<4} | {p['class']:<5} | "
-                f"{code_str:>5} | {bss_str:>5} | "
-                f"{tpa_str:>12} | {far_str:>12} |  {p_stat}  |"
+                f"  | {p['file']:<12} | {p['type']:<3} | {p['class']:>3} | "
+                f"{code_str:>7} | {bss_str:>7} | "
+                f"{tpa_str:>9} | {far_str:>9} | {p_stat} |"
             )
             lines.append(line)
         lines.append(p_border)
