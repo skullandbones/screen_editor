@@ -8,7 +8,9 @@ editor for RomWBW / RC2014 systems).
 
 Validates:
   1. 256-Byte Header layout (NAME, PROG_SIZE, BSS_SIZE, LOAD_ADDR, CAPS).
-  2. Size Class Slot Limits (4K <= 4,096 B, 16K <= 16,384 B, 32K <= 32,768 B).
+  2. Full Slot Limits (256B header + PROG_SIZE + BSS_SIZE <= slot limit for
+     all classes; 256B header + PROG_SIZE + bitmap <= slot limit for 4K/8K
+     PRL plugins to protect ZX Spectrum Next 8KB Slot 3 in-place relocation).
   3. Execution model rules (16K/32K restricted from TPA overlay execution).
   4. Jump table vectors at 0x0100 (Action 0 Execute, Action 1 About,
      Action 2 Config, Action 3 Headless VFS).
@@ -277,8 +279,34 @@ def analyze_plugin_file(filepath, cpm_registry=None):
             "Capabilities specify invalid reserved size class (bits 7..6 = 11)"
         )
 
-    # Slot limit validation
-    headroom_bytes = slot_limit - prog_size if slot_limit > 0 else -prog_size
+    # Relocation bitmap presence & size (needed for true slot footprint)
+    calc_bm_size = (prog_size + 7) // 8
+    has_reloc_bitmap = is_prl or (
+        load_addr == 0 and file_size >= HDR_MIN_SIZE + prog_size + calc_bm_size
+    )
+    bitmap_size = calc_bm_size if has_reloc_bitmap else 0
+    expected_file_size = HDR_MIN_SIZE + prog_size + bitmap_size
+
+    # Full slot footprint validation:
+    # - Runtime footprint (256B header + code + BSS) must fit within slot_limit
+    #   for ALL classes (prevents BSS spilling into adjacent sub-allocated
+    #   slots on SE.COM or Slot 4 / Common RAM 0x8000+ on SE_NEXT.COM).
+    # - In-place PRL load footprint (256B header + code + bitmap) must fit
+    #   within slot_limit for 4K/8K PRL plugins (NextCPM NEXT_RELOCATE_FAR_PRL
+    #   reads the trailing bitmap directly inside the 8KB Slot 3 page).
+    runtime_footprint = HDR_MIN_SIZE + prog_size + bss_size
+    reloc_load_footprint = HDR_MIN_SIZE + prog_size + bitmap_size
+    check_reloc_fit = (
+        slot_limit > 0 and slot_limit <= 8192 and has_reloc_bitmap
+    )
+    slot_footprint = (
+        max(runtime_footprint, reloc_load_footprint)
+        if check_reloc_fit
+        else runtime_footprint
+    )
+    headroom_bytes = (
+        slot_limit - slot_footprint if slot_limit > 0 else -slot_footprint
+    )
     headroom_kb = round(headroom_bytes / 1024.0, 3)
     headroom_pct = (
         round((headroom_bytes / slot_limit) * 100.0, 2)
@@ -286,15 +314,27 @@ def analyze_plugin_file(filepath, cpm_registry=None):
         else 0.0
     )
     slot_usage_pct = (
-        round((prog_size / slot_limit) * 100.0, 2)
+        round((slot_footprint / slot_limit) * 100.0, 2)
         if slot_limit > 0
         else 0.0
     )
 
-    if slot_limit > 0 and prog_size > slot_limit:
+    if slot_limit > 0 and runtime_footprint > slot_limit:
+        over_b = runtime_footprint - slot_limit
         errors.append(
-            f"Program size ({prog_size:,d} B) exceeds {size_class} slot limit "
-            f"({slot_limit:,d} B) by {prog_size - slot_limit:,d} bytes"
+            f"Runtime footprint (256B hdr + {prog_size:,d}B code + "
+            f"{bss_size:,d}B BSS = {runtime_footprint:,d} B) exceeds "
+            f"{size_class} slot limit ({slot_limit:,d} B) by "
+            f"{over_b:,d} bytes"
+        )
+
+    if check_reloc_fit and reloc_load_footprint > slot_limit:
+        over_b = reloc_load_footprint - slot_limit
+        errors.append(
+            f"In-place PRL load footprint (256B hdr + {prog_size:,d}B code + "
+            f"{bitmap_size:,d}B bitmap = {reloc_load_footprint:,d} B) "
+            f"exceeds {size_class} slot limit ({slot_limit:,d} B) by "
+            f"{over_b:,d} bytes (overflows NextCPM 8KB Slot 3)"
         )
 
     if prog_size == 0:
@@ -335,13 +375,7 @@ def analyze_plugin_file(filepath, cpm_registry=None):
             f"found {len(code_data):,d} bytes"
         )
 
-    # Relocation bitmap analysis (.PRL or relocatable .OVL)
-    calc_bm_size = (prog_size + 7) // 8
-    has_reloc_bitmap = is_prl or (
-        load_addr == 0 and file_size >= HDR_MIN_SIZE + prog_size + calc_bm_size
-    )
-    bitmap_size = calc_bm_size if has_reloc_bitmap else 0
-    expected_file_size = HDR_MIN_SIZE + prog_size + bitmap_size
+    # Relocation bitmap integrity analysis (.PRL or relocatable .OVL)
     reloc_count = 0
     reloc_density_pct = 0.0
     invalid_trailing_bits = 0
@@ -502,6 +536,9 @@ def analyze_plugin_file(filepath, cpm_registry=None):
         "bss_size_kb": round(bss_size / 1024.0, 3),
         "total_memory": prog_size + bss_size,
         "total_memory_kb": round((prog_size + bss_size) / 1024.0, 3),
+        "runtime_footprint": runtime_footprint,
+        "reloc_load_footprint": reloc_load_footprint,
+        "slot_footprint": slot_footprint,
         "load_addr": load_addr,
         "load_addr_hex": f"0x{load_addr:04X}",
         "bios_link": bios_link,
@@ -603,22 +640,27 @@ def format_single_report(res, verbose=False, no_color=False):
     )
     lines.append(
         f"  Code + Data Size   : {res['prog_size']:,d} bytes "
-        f"({res['prog_size_kb']:.2f} KB / {res['slot_usage_pct']:.1f}% "
-        f"of {res['slot_limit_kb']:.0f}KB slot)"
+        f"({res['prog_size_kb']:.2f} KB)"
     )
     lines.append(
         f"  BSS Buffer Size    : {res['bss_size']:,d} bytes "
         f"({res['bss_size_kb']:.2f} KB)"
     )
     lines.append(
-        f"  Total Memory Need  : {res['total_memory']:,d} bytes "
-        f"({res['total_memory_kb']:.2f} KB)"
+        f"  Runtime Footprint  : {res['runtime_footprint']:,d} bytes "
+        f"(256B hdr + code + BSS)"
     )
+    if res["slot_limit"] <= 8192 and res["has_reloc_bitmap"]:
+        lines.append(
+            f"  PRL Load Footprint : {res['reloc_load_footprint']:,d} bytes "
+            f"(256B hdr + code + {res['bitmap_size']:,d}B bitmap)"
+        )
     sign = "+" if res["headroom_bytes"] >= 0 else ""
     lines.append(
         f"  Slot Free Headroom : {c_bold}{sign}{res['headroom_bytes']:,d} bytes"
         f" ({sign}{res['headroom_kb']:.2f} KB / "
-        f"{res['headroom_pct']:.1f}% margin){c_reset}"
+        f"{res['slot_usage_pct']:.1f}% of {res['slot_limit_kb']:.0f}KB)"
+        f"{c_reset}"
     )
     lines.append("")
 

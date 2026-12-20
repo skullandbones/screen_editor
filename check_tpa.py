@@ -290,14 +290,17 @@ def analyze_plugin_file(filepath, tpa_slot_size=5120):
         (tpa_headroom < 0) if (can_tpa or sz_class == "4K") else False
     )
 
-    # Far RAM storage footprint
-    if sz_class == "4K" and not is_ovl:
-        payload_sz = prog_size + bitmap_sz
+    # Far RAM slot footprint:
+    # - Runtime (256B header + code + BSS) must fit within slot_limit for all
+    #   classes (protects adjacent sub-allocated slots & 0x8000 Common RAM).
+    # - In-place PRL load (256B header + code + bitmap) must fit within
+    #   slot_limit for 4K/8K PRL plugins (NextCPM 8KB Slot 3 relocation).
+    far_runtime = 256 + prog_size + bss_size
+    if slot_limit <= 8192 and not is_ovl:
+        far_reloc = 256 + prog_size + bitmap_sz
+        far_needed = max(far_runtime, far_reloc)
     else:
-        payload_sz = prog_size
-
-    payload_sectors = (payload_sz + 127) // 128
-    far_needed = 256 + payload_sectors * 128
+        far_needed = far_runtime
     far_headroom = slot_limit - far_needed
     far_overflow = far_headroom < 0
 
