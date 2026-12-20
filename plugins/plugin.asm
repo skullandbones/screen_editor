@@ -1418,6 +1418,10 @@ LOCATE_STATUS_ROW:
 ; Format Footer Line for Selected Slot
 ;------------------------------------------------------------------------------
 FORMAT_PLUGIN_FOOTER:
+	LD	DE,SCRATCH_BUF
+	LD	HL,STR_PLUG_CMDS_PRE
+	CALL	COPY_STR_Z
+	PUSH	DE			; Save cursor in SCRATCH_BUF
 	LD	A,(SELECTED_SLOT)
 	CALL	GET_SLOT_ENTRY_PTR
 	LD	BC,22
@@ -1427,42 +1431,37 @@ FORMAT_PLUGIN_FOOTER:
 	JR	NZ,FPF_LOADED
 
 	; Slot empty
+	POP	DE
 	LD	HL,STR_PLUG_CMDS_EMPTY
-	JR	FPF_FINISH
+	CALL	COPY_STR_Z
+	JR	FPF_TERM
 
 FPF_LOADED:
 	DEC	HL
-	DEC	HL			; HL = offset +20 (Capabilities low byte)
+	DEC	HL			; HL = +20 (Capabilities low byte)
 	LD	A,(HL)
+	POP	DE
+	PUSH	AF
+	LD	HL,STR_PLUG_CMDS_OCC
+	CALL	COPY_STR_Z
+	POP	AF
 	BIT	4,A			; CAP_HAS_ABOUT
 	JR	Z,FPF_NO_ABOUT
-
 	BIT	5,A			; CAP_HAS_CONFIG
-	JR	Z,FPF_ABOUT_ONLY
-
 	LD	HL,STR_PLUG_CMDS_BOTH
-	JR	FPF_FINISH
-
-FPF_ABOUT_ONLY:
+	JR	NZ,FPF_MID
 	LD	HL,STR_PLUG_CMDS_ABOUT
-	JR	FPF_FINISH
-
+	JR	FPF_MID
 FPF_NO_ABOUT:
 	BIT	5,A			; CAP_HAS_CONFIG
-	JR	Z,FPF_NEITHER
+	JR	Z,FPF_SUF
 	LD	HL,STR_PLUG_CMDS_CONFIG
-	JR	FPF_FINISH
-
-FPF_NEITHER:
-	LD	HL,STR_PLUG_CMDS_PLAIN
-
-FPF_FINISH:
-	PUSH	HL			; Preserve selected context string
-	LD	DE,SCRATCH_BUF
-	LD	HL,STR_PLUG_CMDS_PRE
+FPF_MID:
 	CALL	COPY_STR_Z
-	POP	HL			; Restore selected context string
+FPF_SUF:
+	LD	HL,STR_PLUG_CMDS_SUF
 	CALL	COPY_STR_Z
+FPF_TERM:
 	XOR	A
 	LD	(DE),A
 	LD	DE,SCRATCH_BUF
@@ -1764,57 +1763,20 @@ PROMPT_LOAD_PLUGIN:
 ; Modal Pop-up: Confirmation to Unload Selected Slot
 ;------------------------------------------------------------------------------
 CONFIRM_UNLOAD_SLOT:
-	CALL	HOST_HIDE_CURSOR
-
-	; Center 7-line dialog box vertically: ((HOST_ROWS - 7) / 2) + 1
-	LD	A,(HOST_ROWS)
-	SUB	7
-	SRL	A
-	INC	A
-	LD	(POPUP_ROW),A
-
-	; Center 50-col box horizontally: ((HOST_COLS - 50) / 2) + 1
-	LD	A,(HOST_COLS)
-	SUB	50
-	SRL	A
-	INC	A
-	LD	(POPUP_COL),A
-
-	; Line 1: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 2: Title
-	CALL	POPUP_LOCATE_NEXT
+	LD	B,7
+	CALL	CENTER_MODAL_BOX
+	CALL	PRINT_MODAL_BORDER
 	LD	DE,STR_UNLOAD_TITLE
-	CALL	HOST_PRINT_STR
-
-	; Line 3: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 4: Description
-	CALL	POPUP_LOCATE_NEXT
+	CALL	PRINT_POPUP_BOXED_LINE
+	CALL	PRINT_MODAL_BORDER
 	LD	DE,STR_UNLOAD_DESC
-	CALL	HOST_PRINT_STR
-
-	; Line 5: Confirmation prompt with slot number
-	CALL	POPUP_LOCATE_NEXT
+	CALL	PRINT_POPUP_BOXED_LINE
 	CALL	FORMAT_UNLOAD_PROMPT
 	LD	DE,SCRATCH_BUF
-	CALL	HOST_PRINT_STR
-
-	; Line 6: Instructions / Keys
-	CALL	POPUP_LOCATE_NEXT
+	CALL	PRINT_POPUP_BOXED_LINE
 	LD	DE,STR_UNLOAD_KEYS
-	CALL	HOST_PRINT_STR
-
-	; Line 7: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
+	CALL	PRINT_POPUP_BOXED_LINE
+	CALL	PRINT_MODAL_BORDER
 
 CUS_KEY_LOOP:
 	CALL	HOST_GET_KEY
@@ -2436,13 +2398,78 @@ POPUP_LOCATE_NEXT:
 	POP	BC
 	RET
 
+; CENTER_MODAL_BOX: Hide cursor and center 50 x B modal box
+CENTER_MODAL_BOX:
+	PUSH	BC
+	CALL	HOST_HIDE_CURSOR
+	POP	BC
+	LD	A,(HOST_ROWS)
+	SUB	B
+	SRL	A
+	INC	A
+	LD	(POPUP_ROW),A
+	LD	A,(HOST_COLS)
+	SUB	50
+	SRL	A
+	INC	A
+	LD	(POPUP_COL),A
+	RET
+
+; PRINT_MODAL_BORDER: Advance popup row and print 50-col border
+PRINT_MODAL_BORDER:
+	CALL	POPUP_LOCATE_NEXT
+	LD	DE,STR_POPUP_BORDER
+	JP	HOST_PRINT_STR
+
+; PRINT_POPUP_BOXED_LINE: Advance popup row and render centered 48-col text
+; Input: DE = NUL-terminated string (0..48 chars)
 PRINT_POPUP_BOXED_LINE:
+	PUSH	DE
+	LD	H,D
+	LD	L,E
+	LD	C,0
+PPBL_LEN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PPBL_LEN_OK
+	INC	HL
+	INC	C
+	JR	PPBL_LEN
+PPBL_LEN_OK:
+	LD	A,48
+	SUB	C
+	LD	B,A
+	SRL	A
+	LD	C,A			; C = left_pad
+	LD	A,B
+	SUB	C			; A = right_pad
+	PUSH	AF
+	PUSH	BC
 	CALL	POPUP_LOCATE_NEXT
 	LD	A,'|'
 	CALL	HOST_PUTC
+	POP	BC
+	LD	B,C
+	CALL	PPBL_SPACES
+	POP	AF
+	POP	DE
+	PUSH	AF
 	CALL	HOST_PRINT_STR
+	POP	AF
+	LD	B,A
+	CALL	PPBL_SPACES
 	LD	A,'|'
 	JP	HOST_PUTC
+
+PPBL_SPACES:
+	LD	A,B
+	OR	A
+	RET	Z
+PPBLS_LP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	PPBLS_LP
+	RET
 
 GET_POPUP_TITLE_PTR:
 	LD	A,(HOST_CONTEXT_ID)
@@ -2613,21 +2640,8 @@ DO_PLUGIN_ABOUT:
 	CALL	INIT_HOST_API
 	JP	C,INIT_ERR
 
-	CALL	HOST_HIDE_CURSOR
-
-	; Center 9-line dialog box vertically: ((HOST_ROWS - 9) / 2) + 1
-	LD	A,(HOST_ROWS)
-	SUB	9
-	SRL	A
-	INC	A
-	LD	(POPUP_ROW),A
-
-	; Center 50-col box horizontally: ((HOST_COLS - 50) / 2) + 1
-	LD	A,(HOST_COLS)
-	SUB	50
-	SRL	A
-	INC	A
-	LD	(POPUP_COL),A
+	LD	B,9
+	CALL	CENTER_MODAL_BOX
 
 	LD	HL,ABT_LINES_TABLE
 	LD	B,9
@@ -2670,7 +2684,7 @@ STR_ABT_LINE2:
 	DB	"("
 	INCLUDE	"ver_gen/date_plugin.inc"
 	DB	")          |", 0
-STR_ABT_LINE3:	DB	"|   Mode   : 16KB Far RAM Modular Plugin (PRL)    |", 0
+STR_ABT_LINE3:	DB	"|   Mode   : 8KB Far RAM Modular Plugin (PRL)    |", 0
 STR_ABT_LINE4:	DB	"|  Role   : Dynamic Slot Management & Pop-up UI  |", 0
 STR_ABT_LINE5:	DB	"|           Press any key to continue            |", 0
 
@@ -2678,137 +2692,41 @@ STR_ABT_LINE5:	DB	"|           Press any key to continue            |", 0
 ; Modal Pop-up: Save Plugin Configuration Confirmation
 ;==============================================================================
 SHOW_SAVE_CFG_POPUP:
-	PUSH	AF			; Preserve Carry flag (save status)
-
-	CALL	HOST_HIDE_CURSOR
-
-	; Center 7-line dialog box vertically: ((HOST_ROWS - 7) / 2) + 1
-	LD	A,(HOST_ROWS)
-	SUB	7
-	SRL	A
-	INC	A
-	LD	(POPUP_ROW),A
-
-	; Center 50-col box horizontally: ((HOST_COLS - 50) / 2) + 1
-	LD	A,(HOST_COLS)
-	SUB	50
-	SRL	A
-	INC	A
-	LD	(POPUP_COL),A
-
-	; Line 1: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 2: Title
-	CALL	POPUP_LOCATE_NEXT
+	LD	HL,STR_SAVE_CFG_OK
+	JR	NC,SSCP_GO
+	LD	HL,STR_SAVE_CFG_FAIL
+SSCP_GO:
 	LD	DE,STR_SAVE_CFG_TITLE
-	CALL	HOST_PRINT_STR
-
-	; Line 3: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 4: Blank line
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_SAVE_CFG_BLANK
-	CALL	HOST_PRINT_STR
-
-	; Line 5: Result status
-	CALL	POPUP_LOCATE_NEXT
-	POP	AF			; Restore Carry
-	JR	C,SSCP_ERR
-	LD	DE,STR_SAVE_CFG_OK
-	JR	SSCP_PRINT_MSG
-SSCP_ERR:
-	LD	DE,STR_SAVE_CFG_FAIL
-SSCP_PRINT_MSG:
-	CALL	HOST_PRINT_STR
-
-	; Line 6: Instructions / Prompt
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_SAVE_CFG_KEY
-	CALL	HOST_PRINT_STR
-
-	; Line 7: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Wait for keypress to dismiss (PKL_DO_S drains ESC tail if A == 27)
-	CALL	HOST_GET_KEY
-	RET
+	JR	SHOW_ALERT_POPUP_RAW
 
 ;------------------------------------------------------------------------------
 ; SHOW_ALERT_POPUP:
 ; Render centered 50x7 Tier 2 alert modal pop-up; wait for any key to dismiss.
-; Input: DE = Title string (50 cols), HL = Msg string (50 cols)
-; Preserves: none
+; Input: DE = Title string (unpadded), HL = Msg string (unpadded)
 ;------------------------------------------------------------------------------
 SHOW_ALERT_POPUP:
+	CALL	SHOW_ALERT_POPUP_RAW
+	CP	27
+	CALL	Z,DRAIN_ESC_SEQUENCE
+	RET
+
+SHOW_ALERT_POPUP_RAW:
 	PUSH	HL			; Save Msg pointer
 	PUSH	DE			; Save Title pointer
-
-	CALL	HOST_HIDE_CURSOR
-
-	; Center 7-line dialog box vertically: ((HOST_ROWS - 7) / 2) + 1
-	LD	A,(HOST_ROWS)
-	SUB	7
-	SRL	A
-	INC	A
-	LD	(POPUP_ROW),A
-
-	; Center 50-col box horizontally: ((HOST_COLS - 50) / 2) + 1
-	LD	A,(HOST_COLS)
-	SUB	50
-	SRL	A
-	INC	A
-	LD	(POPUP_COL),A
-
-	; Line 1: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 2: Title
-	CALL	POPUP_LOCATE_NEXT
+	LD	B,7
+	CALL	CENTER_MODAL_BOX
+	CALL	PRINT_MODAL_BORDER
 	POP	DE			; DE = Title
-	CALL	HOST_PRINT_STR
-
-	; Line 3: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Line 4: Blank line
-	CALL	POPUP_LOCATE_NEXT
+	CALL	PRINT_POPUP_BOXED_LINE
+	CALL	PRINT_MODAL_BORDER
 	LD	DE,STR_SAVE_CFG_BLANK
-	CALL	HOST_PRINT_STR
-
-	; Line 5: Msg
-	CALL	POPUP_LOCATE_NEXT
+	CALL	PRINT_POPUP_BOXED_LINE
 	POP	DE			; DE = Msg
-	CALL	HOST_PRINT_STR
-
-	; Line 6: Instructions
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_SAVE_CFG_KEY
-	CALL	HOST_PRINT_STR
-
-	; Line 7: Border
-	CALL	POPUP_LOCATE_NEXT
-	LD	DE,STR_POPUP_BORDER
-	CALL	HOST_PRINT_STR
-
-	; Wait for keypress to dismiss
-	CALL	HOST_GET_KEY
-	CP	27
-	JR	NZ,SAP_NOT_ESC
-	CALL	DRAIN_ESC_SEQUENCE
-SAP_NOT_ESC:
-	RET
+	CALL	PRINT_POPUP_BOXED_LINE
+	LD	DE,STR_POPUP_PROMPT_NOMATCH
+	CALL	PRINT_POPUP_BOXED_LINE
+	CALL	PRINT_MODAL_BORDER
+	JP	HOST_GET_KEY
 
 ;==============================================================================
 ; Helper Routines & String Formatting
@@ -3244,31 +3162,64 @@ DES_NON_CSI:
 ;------------------------------------------------------------------------------
 HOST_PUTC:
 	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,24			; Offset +24: PUTC
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
+	LD	HL,24			; Offset +24: PUTC
+	JR	HOST_API_JMP
 
 HOST_PRINT_STR:
 	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,27			; Offset +27: PRINT_STR
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
+	LD	HL,27			; Offset +27: PRINT_STR
+	JR	HOST_API_JMP
 
 HOST_GET_KEY:
 	PUSH	HL
+	LD	HL,30			; Offset +30: GET_KEY
+	JR	HOST_API_JMP
+
+HOST_LOAD_PLUGIN:
+	PUSH	HL
+	LD	HL,55			; Offset +55: LOAD_PLUGIN_BY_NAME
+	JR	HOST_API_JMP
+
+HOST_UNLOAD_SLOT:
+	PUSH	HL
+	LD	HL,58			; Offset +58: UNLOAD_PLUGIN_SLOT
+	JR	HOST_API_JMP
+
+HOST_REDRAW_BASE:
+	PUSH	HL
+	LD	HL,61			; Offset +61: REDRAW_BASE_SCREEN
+	JR	HOST_API_JMP
+
+HOST_OPEN_PLUGIN_UI:
+	PUSH	HL
+	LD	HL,64			; Offset +64: OPEN_PLUGIN_UI
+	JR	HOST_API_JMP
+
+HOST_SAVE_PLUGIN_CFG:
+	PUSH	HL
+	LD	HL,67			; Offset +67: SAVE_PLUGIN_CFG
+	JR	HOST_API_JMP
+
+HOST_LOAD_PLUGIN_CFG:
+	PUSH	HL
+	LD	HL,70			; Offset +70: LOAD_PLUGIN_CFG
+	JR	HOST_API_JMP
+
+HOST_RENDER_STATUS_BAR:
+	PUSH	HL
+	LD	HL,73			; Offset +73: RENDER_STATUS_BAR
+	JR	HOST_API_JMP
+
+HOST_BDOS:
+	PUSH	HL
+	LD	HL,91			; Offset +91: TRAMP_BDOS
+
+HOST_API_JMP:
+	PUSH	DE
+	EX	DE,HL
 	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,30			; Offset +30: GET_KEY
-	ADD	HL,BC
-	POP	BC
+	ADD	HL,DE
+	POP	DE
 	EX	(SP),HL
 	RET
 
@@ -3289,86 +3240,6 @@ CALL_HL:
 HOST_LOCATE_RC:
 	PUSH	HL
 	LD	HL,(VEC_LOCATE_RC)
-	EX	(SP),HL
-	RET
-
-HOST_LOAD_PLUGIN:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,55			; Offset +55: LOAD_PLUGIN_BY_NAME
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_UNLOAD_SLOT:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,58			; Offset +58: UNLOAD_PLUGIN_SLOT
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_REDRAW_BASE:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,61			; Offset +61: REDRAW_BASE_SCREEN
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_OPEN_PLUGIN_UI:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,64			; Offset +64: OPEN_PLUGIN_UI
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_SAVE_PLUGIN_CFG:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,67			; Offset +67: SAVE_PLUGIN_CFG
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_LOAD_PLUGIN_CFG:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,70			; Offset +70: LOAD_PLUGIN_CFG
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_BDOS:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,91			; Offset +91: TRAMP_BDOS
-	ADD	HL,BC
-	POP	BC
-	EX	(SP),HL
-	RET
-
-HOST_RENDER_STATUS_BAR:
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	PUSH	BC
-	LD	BC,73			; Offset +73: RENDER_STATUS_BAR
-	ADD	HL,BC
-	POP	BC
 	EX	(SP),HL
 	RET
 
@@ -3442,20 +3313,21 @@ STR_CLEAR_EOL:		DB	27,"[K","$"
 STR_HIDE_CURSOR:	DB	27,"[?25l","$"
 STR_SHOW_CURSOR:	DB	27,"[?25h","$"
 
-STR_POPUP_BORDER:	DB	"+------------------------------------------------+", 0
+STR_POPUP_BORDER:
+	DB	"+------------------------------------------------+", 0
 
-STR_TITLE_EDITOR:	DB	"        Plugins for Editor (Run Plugin)         ", 0
-STR_TITLE_SPLASH:	DB	"          All Available Installed Plugins       ", 0
-STR_TITLE_CONFIG:	DB	"       Plugins with Configurable Settings       ", 0
-STR_TITLE_MEM_INFO:	DB	"        Plugins with Far RAM Memory Usage       ", 0
-STR_TITLE_PLUGIN_MGR:	DB	"            Installed Plugin Catalog            ", 0
-STR_TITLE_HELP:		DB	"       Plugins with Embedded Documentation      ", 0
+STR_TITLE_EDITOR:	DB	"Plugins for Editor (Run Plugin)", 0
+STR_TITLE_SPLASH:	DB	"All Available Installed Plugins", 0
+STR_TITLE_CONFIG:	DB	"Plugins with Configurable Settings", 0
+STR_TITLE_MEM_INFO:	DB	"Plugins with Far RAM Memory Usage", 0
+STR_TITLE_PLUGIN_MGR:	DB	"Installed Plugin Catalog", 0
+STR_TITLE_HELP:		DB	"Plugins with Embedded Documentation", 0
 
-STR_POPUP_NO_MATCH:	DB	"    No plugins found for this screen context    ", 0
+STR_POPUP_NO_MATCH:	DB	"No plugins found for this screen context", 0
 STR_POPUP_PROMPT_NOMATCH:
-	DB	"           Press any key to continue            ", 0
+	DB	"Press any key to continue", 0
 STR_POPUP_PROMPT_MATCH:
-	DB	" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ", 0
+	DB	"[Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit", 0
 
 STR_DESC_CONFIG:	DB	"Embedded Plugin Settings     ", 0
 STR_DESC_ABOUT:		DB	"Modal About & Info Dialog    ", 0
@@ -3478,41 +3350,29 @@ STR_PLUG_SEP:
 	DB	"-------------+----------", 0
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
-STR_PLUG_CMDS_BOTH:
-	DB	"[Enter]=Unload [M]=Mode [A/C] [S]=Save [ESC]=Exit", 0
-STR_PLUG_CMDS_ABOUT:
-	DB	"[Enter]=Unload [M]=Mode [A]=About [S]=Save [ESC]=Exit", 0
-STR_PLUG_CMDS_CONFIG:
-	DB	"[Enter]=Unload [M]=Mode [C]=Config [S]=Save [ESC]=Exit", 0
-STR_PLUG_CMDS_PLAIN:
-	DB	"[Enter]=Unload [M]=Mode [S]=Save [ESC]=Exit", 0
-STR_PLUG_CMDS_EMPTY:
-	DB	"[Enter]=Load  [S]=Save  [ESC]=Exit", 0
+STR_PLUG_CMDS_OCC:	DB	"[Enter]=Unload [M]=Mode ", 0
+STR_PLUG_CMDS_BOTH:	DB	"[A/C] ", 0
+STR_PLUG_CMDS_ABOUT:	DB	"[A]=About ", 0
+STR_PLUG_CMDS_CONFIG:	DB	"[C]=Config ", 0
+STR_PLUG_CMDS_SUF:	DB	"[S]=Save [ESC]=Exit", 0
+STR_PLUG_CMDS_EMPTY:	DB	"[Enter]=Load  [S]=Save  [ESC]=Exit", 0
 
-STR_PLUG_NO_ABT_TITLE:
-	DB	"|               Plugin Information               |", 0
-STR_PLUG_NO_ABT_MSG:
-	DB	"|        This plugin has no about dialog         |", 0
-STR_PLUG_NO_CFG_TITLE:
-	DB	"|              Plugin Configuration              |", 0
-STR_PLUG_NO_CFG_MSG:
-	DB	"|    This plugin has no configuration screen     |", 0
-STR_PLUG_FULL_TITLE:
-	DB	"|               Plugin Load Error                |", 0
-STR_PLUG_FULL_MSG:
-	DB	"|      All plugin slots are currently full       |", 0
-STR_PLUG_OOM_MSG:
-	DB	"|      Insufficient Far RAM or load failure      |", 0
-STR_SAVE_CFG_TITLE:	DB	"|           Save Plugin Configuration            |", 0
-STR_SAVE_CFG_BLANK:	DB	"|                                                |", 0
-STR_SAVE_CFG_OK:	DB	"|             [Saved to PLUGIN.CFG]              |", 0
-STR_SAVE_CFG_FAIL:	DB	"|           [Error saving PLUGIN.CFG]            |", 0
-STR_SAVE_CFG_KEY:	DB	"|           Press any key to continue            |", 0
-STR_UNLOAD_TITLE:	DB	"|                 Unload Plugin                  |", 0
-STR_UNLOAD_DESC:	DB	"|      Unloading plugin frees Far RAM slot       |", 0
-STR_UNLOAD_PROMPT_PRE:	DB	"|                 Unload Slot ", 0
-STR_UNLOAD_PROMPT_POST:	DB	"?                |", 0
-STR_UNLOAD_KEYS:	DB	"|        [Y]es      [N]o      [ESC]=Cancel       |", 0
+STR_PLUG_NO_ABT_TITLE:	DB	"Plugin Information", 0
+STR_PLUG_NO_ABT_MSG:	DB	"This plugin has no about dialog", 0
+STR_PLUG_NO_CFG_TITLE:	DB	"Plugin Configuration", 0
+STR_PLUG_NO_CFG_MSG:	DB	"This plugin has no configuration screen", 0
+STR_PLUG_FULL_TITLE:	DB	"Plugin Load Error", 0
+STR_PLUG_FULL_MSG:	DB	"All plugin slots are currently full", 0
+STR_PLUG_OOM_MSG:	DB	"Insufficient Far RAM or load failure", 0
+STR_SAVE_CFG_TITLE:	DB	"Save Plugin Configuration", 0
+STR_SAVE_CFG_BLANK:	DB	0
+STR_SAVE_CFG_OK:	DB	"[Saved to PLUGIN.CFG]", 0
+STR_SAVE_CFG_FAIL:	DB	"[Error saving PLUGIN.CFG]", 0
+STR_UNLOAD_TITLE:	DB	"Unload Plugin", 0
+STR_UNLOAD_DESC:	DB	"Unloading plugin frees Far RAM slot", 0
+STR_UNLOAD_PROMPT_PRE:	DB	"Unload Slot ", 0
+STR_UNLOAD_PROMPT_POST:	DB	"?", 0
+STR_UNLOAD_KEYS:	DB	"[Y]es      [N]o      [ESC]=Cancel", 0
 
 STR_PLUG_EMPTY_ROW:
 	DB	"(empty slot) --     --   --      --         "
