@@ -3866,6 +3866,33 @@ have been resolved and archived.
       - Updated `tests/test_term_plugin_emu.py` Step 6 to assert pure VT100
         reset (`\x1b[?1l\x1b>\x1b[r`) and forbid `1049l` emission.
 
+  - [x] **Bug 2.1.182: `TERM.PRL` Passes `vi` xterm `CSI >` (`\x1b[>c`,
+    `\x1b[>4;m`) and Alt-Screen (`\x1b[?1049h/l`) Sequences Through to
+    `minicom v2.8`, Rendering Stray `c` at `(1, 1)` [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`) with Debian Bookworm `minicom v2.8` on Raspberry Pi 5.
+    - *Reference*: `TERM_OUT_BYTE` (`plugins/term.asm`).
+    - *Symptom*: Starting Linux `vi` on a new file inside `TERM.PRL` (default
+      `TERM=xterm`) displays a stray lowercase `c` under the cursor at `(1, 1)`.
+      Additionally, `vi` emits `\x1b[>4;m` and `\x1b[?1049l` on `:q`, leaking
+      `4;m` and risking a `minicom v2.8` `SIGSEGV`.
+    - *Root Cause*: Under `TERM=xterm`, `vi` emits `\x1b[1;1H\x1b[>c` (DA2
+      query) and `\x1b[>4;2m` / `\x1b[>4;m` (modifyOtherKeys). `minicom v2.8`'s
+      VT100 parser does not recognize `>` as a CSI private prefix, terminates
+      the sequence on `>`, and prints the trailing `c` literally at `(1, 1)`.
+      `TERM_OUT_BYTE` previously filtered only xterm OSC (`ESC ] ...`).
+    - *Resolution*:
+      - Extended `TERM_OUT_BYTE` (`plugins/term.asm`) with states 4–6
+        (`TOB_CSI_PFX`, `TOB_CSI_DROP`, `TOB_CSI_Q`) to strip xterm `CSI >`
+        sequences (`ESC [ > ... <final>`) and alt-screen private modes
+        (`ESC [ ? 1049/1047/47 h/l`) while passing all standard VT100/ANSI/CSI
+        and other `CSI ?` modes (e.g. `\x1b[?25l/h`, `\x1b[?1h/l`) verbatim.
+      - Added `CSI_LEN`/`CSI_BUF` (17 B BSS) initialized in `TSP_START_IO`.
+      - Extended `tests/test_term_plugin_emu.py` Step 5 (`STR_BURST2`) to
+        inject `\x1b[?1049h`, `\x1b[>c`, `\x1b[?1049l`, and `\x1b[>4;m`
+        around `\x1b[1;1H`, `\x1b[?25lC2`, and `\x1b[?25h`, asserting exact
+        filtered output `\x1b[1;1H\x1b[?25lC2\x1b[?25h`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

@@ -702,6 +702,7 @@ TSP_START_IO:
 	XOR	A
 	LD	(PENDING_LIT_ESC),A
 	LD	(OUT_STATE),A
+	LD	(CSI_LEN),A
 	CALL	CON_RING_INIT
 
 TERM_IO_LOOP:
@@ -1013,9 +1014,11 @@ TCE_CSI_NX:
 	RET
 
 ;------------------------------------------------------------------------------
-; TERM_OUT_BYTE: Emit PTY byte in A to local console, stripping xterm OSC
-; sequences (ESC ] ... BEL and ESC ] ... ESC \) so VT100/minicom terminals
-; do not render raw window titles (e.g. "0;user@host: ~/dir") in the prompt.
+; TERM_OUT_BYTE: Emit PTY byte in A to local console, filtering xterm-only
+; sequences that break VT100/minicom v2.8 terminals:
+;   - OSC:        ESC ] ... BEL / ESC \  (raw window titles)
+;   - CSI '>':    ESC [ > ... <final>    (vi DA2 ESC[>c / modifyOtherKeys)
+;   - Alt-screen: ESC [ ? (1049|1047|47) (h|l) (crashes minicom v2.8 SIGSEGV)
 ; Preserves BC, HL.
 ;------------------------------------------------------------------------------
 TERM_OUT_BYTE:
@@ -1027,6 +1030,15 @@ TERM_OUT_BYTE:
 	JR	Z,TOB_ESC
 	DEC	A
 	JR	Z,TOB_OSC
+	DEC	A
+	JR	Z,TOB_OSC_ESC_ST
+	DEC	A
+	JR	Z,TOB_CSI_PFX
+	DEC	A
+	JP	Z,TOB_CSI_DROP
+	JP	TOB_CSI_Q
+
+TOB_OSC_ESC_ST:
 	; State 3: inside OSC after 0x1B (checking for ST = '\' = 0x5C)
 	LD	A,E
 	CP	5CH
@@ -1035,6 +1047,10 @@ TERM_OUT_BYTE:
 	JR	Z,TOB_END_OSC
 	CP	']'
 	JR	Z,TOB_ENTER_OSC
+	CP	'['
+	JR	Z,TOB_ENTER_CSI
+	CP	1BH
+	JR	Z,TOB_SET_ESC
 	; Not ST: exit OSC and emit ESC + E
 	JR	TOB_ESC_FLUSH
 
@@ -1042,6 +1058,7 @@ TOB_NORM:
 	LD	A,E
 	CP	1BH
 	JP	NZ,HOST_PUTC
+TOB_SET_ESC:
 	LD	A,1
 	LD	(OUT_STATE),A
 	RET
@@ -1050,6 +1067,8 @@ TOB_ESC:
 	LD	A,E
 	CP	']'
 	JR	Z,TOB_ENTER_OSC
+	CP	'['
+	JR	Z,TOB_ENTER_CSI
 	CP	1BH
 	JP	Z,HOST_PUTC		; Back-to-back ESC: flush first, keep 1
 TOB_ESC_FLUSH:
@@ -1069,6 +1088,11 @@ TOB_ENTER_OSC:
 	LD	(OSC_REM),A
 	RET
 
+TOB_ENTER_CSI:
+	LD	A,4
+	LD	(OUT_STATE),A
+	RET
+
 TOB_OSC:
 	LD	A,E
 	CP	07H			; BEL terminates OSC
@@ -1086,6 +1110,189 @@ TOB_END_OSC:
 TOB_OSC_ESC:
 	LD	A,3
 	LD	(OUT_STATE),A
+	RET
+
+TOB_CSI_PFX:
+	; State 4: saw ESC [, inspect first byte after '['
+	LD	A,E
+	CP	'>'
+	JR	Z,TOB_ENTER_DROP
+	CP	'?'
+	JR	Z,TOB_ENTER_CSIQ
+	CP	1BH
+	JR	Z,TOB_CSI_REESC
+	XOR	A
+	LD	(OUT_STATE),A
+	PUSH	DE
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,'['
+	CALL	HOST_PUTC
+	POP	DE
+	LD	A,E
+	JP	HOST_PUTC
+TOB_CSI_REESC:
+	LD	A,1
+	LD	(OUT_STATE),A
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,'['
+	JP	HOST_PUTC
+TOB_ENTER_DROP:
+	LD	A,5
+	LD	(OUT_STATE),A
+	LD	A,32			; Safety cap for ESC [ > ...
+	LD	(OSC_REM),A
+	RET
+TOB_ENTER_CSIQ:
+	LD	A,6
+	LD	(OUT_STATE),A
+	XOR	A
+	LD	(CSI_LEN),A
+	RET
+
+TOB_CSI_DROP:
+	; State 5: discard ESC [ > <0x20..0x3F>* <0x40..0x7E>
+	LD	A,E
+	CP	1BH
+	JP	Z,TOB_SET_ESC
+	CP	20H
+	JR	C,TOB_DROP_CTRL
+	CP	40H
+	JR	C,TOB_DROP_CONT
+	CP	7FH
+	JP	C,TOB_END_OSC		; Final byte 0x40..0x7E: swallowed
+TOB_DROP_CONT:
+	LD	A,(OSC_REM)
+	DEC	A
+	LD	(OSC_REM),A
+	RET	NZ
+	JP	TOB_END_OSC
+TOB_DROP_CTRL:
+	XOR	A
+	LD	(OUT_STATE),A
+	LD	A,E
+	JP	HOST_PUTC
+
+TOB_CSI_Q:
+	; State 6: buffer ESC [ ? ... to strip 1049/1047/47 h/l only
+	LD	A,E
+	CP	1BH
+	JR	Z,TOB_Q_REESC
+	CP	20H
+	JR	C,TOB_Q_FLUSH_E
+	CP	40H
+	JR	NC,TOB_Q_FINAL
+	LD	A,(CSI_LEN)
+	CP	15
+	JR	NC,TOB_Q_FLUSH_E
+	PUSH	HL
+	LD	HL,CSI_BUF
+	ADD	A,L
+	LD	L,A
+	JR	NC,TOB_Q_NC
+	INC	H
+TOB_Q_NC:
+	LD	(HL),E
+	POP	HL
+	LD	A,(CSI_LEN)
+	INC	A
+	LD	(CSI_LEN),A
+	RET
+TOB_Q_REESC:
+	CALL	TOB_FLUSH_CSIQ
+	LD	A,1
+	LD	(OUT_STATE),A
+	RET
+TOB_Q_FINAL:
+	XOR	A
+	LD	(OUT_STATE),A
+	LD	A,E
+	CP	'h'
+	JR	Z,TOB_Q_CHK
+	CP	'l'
+	JR	NZ,TOB_Q_EMIT_E
+TOB_Q_CHK:
+	CALL	TOB_IS_ALTSCR
+	RET	Z			; Drop ESC[?1049h/l, 1047h/l, 47h/l
+TOB_Q_EMIT_E:
+	PUSH	DE
+	CALL	TOB_FLUSH_CSIQ
+	POP	DE
+	LD	A,E
+	JP	HOST_PUTC
+TOB_Q_FLUSH_E:
+	XOR	A
+	LD	(OUT_STATE),A
+	JR	TOB_Q_EMIT_E
+
+; Return Z if CSI_BUF[0..CSI_LEN-1] is "1049", "1047", or "47".
+; Preserves BC, DE, HL.
+TOB_IS_ALTSCR:
+	PUSH	HL
+	LD	HL,CSI_BUF
+	LD	A,(CSI_LEN)
+	CP	2
+	JR	Z,TIA_2
+	CP	4
+	JR	NZ,TIA_NO
+	LD	A,(HL)
+	CP	'1'
+	JR	NZ,TIA_NO
+	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	NZ,TIA_NO
+	INC	HL
+	LD	A,(HL)
+	CP	'4'
+	JR	NZ,TIA_NO
+	INC	HL
+	LD	A,(HL)
+	CP	'9'
+	JR	Z,TIA_YES
+	CP	'7'
+	JR	Z,TIA_YES
+TIA_NO:
+	OR	1			; NZ
+	POP	HL
+	RET
+TIA_2:
+	LD	A,(HL)
+	CP	'4'
+	JR	NZ,TIA_NO
+	INC	HL
+	LD	A,(HL)
+	CP	'7'
+	JR	NZ,TIA_NO
+TIA_YES:
+	XOR	A			; Z
+	POP	HL
+	RET
+
+; Emit ESC [ ? followed by CSI_BUF[0..CSI_LEN-1]. Preserves BC, DE, HL.
+TOB_FLUSH_CSIQ:
+	PUSH	BC
+	PUSH	HL
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,'['
+	CALL	HOST_PUTC
+	LD	A,'?'
+	CALL	HOST_PUTC
+	LD	A,(CSI_LEN)
+	OR	A
+	JR	Z,TFCQ_DONE
+	LD	B,A
+	LD	HL,CSI_BUF
+TFCQ_LP:
+	LD	A,(HL)
+	INC	HL
+	CALL	HOST_PUTC
+	DJNZ	TFCQ_LP
+TFCQ_DONE:
+	POP	HL
+	POP	BC
 	RET
 
 ;------------------------------------------------------------------------------
@@ -3040,7 +3247,9 @@ KEX_PROG_ACTIVE	EQU	IO_PLAIN_ACTIVE + 1	; 1B modal countdown active
 KEX_PCT		EQU	KEX_PROG_ACTIVE + 1	; 1B 100..0 remaining
 KEX_ACC		EQU	KEX_PCT + 1		; 1B fractional accumulator
 KEX_WAIT_ROW	EQU	KEX_ACC + 1		; 1B modal status row
-CRYPTO_BSS	EQU	KEX_WAIT_ROW + 1
+CSI_LEN		EQU	KEX_WAIT_ROW + 1	; 1B buffered CSI ? param len
+CSI_BUF		EQU	CSI_LEN + 1		; 16B buffered CSI ? params
+CRYPTO_BSS	EQU	CSI_BUF + 16
 ; 2KB console RX ring overlays handshake-only QS_RAW (1280B) at end of BSS
 CON_RX_RING	EQU	QS_RAW
 BSS_END		EQU	CON_RX_RING + CON_RX_SIZE

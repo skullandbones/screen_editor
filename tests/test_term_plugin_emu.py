@@ -489,7 +489,7 @@ RIO_B2:
 \tLD\t(IO_STAGE),A
 \tLD\tDE,STR_BURST2
 \tXOR\tA
-\tLD\tB,16
+\tLD\tB,STR_BURST2_END - STR_BURST2
 EMIT_IO_STR:
 \tPUSH\tDE
 \tPUSH\tAF
@@ -596,7 +596,10 @@ STR_PROMPT:
 STR_BURST1:
 \tDB\t0DH,0AH,"HI_TERM",0DH,0AH,"C1",0DH,0AH,1BH,"]2;TI"
 STR_BURST2:
-\tDB\t"TLE",1BH,5CH,"C2",0DH,0AH,"alice$ "
+\tDB\t"TLE",1BH,5CH,1BH,"[?1049h",1BH,"[1;1H",1BH,"[>c"
+\tDB\t1BH,"[?25lC2",1BH,"[?1049l",1BH,"[>4;m",1BH,"[?25h"
+\tDB\t0DH,0AH,"alice$ "
+STR_BURST2_END:
 STR_RSZ:
 \tDB\t"[RSZ]"
 STR_XTERM:
@@ -799,11 +802,13 @@ def main():
             sys.exit(1)
 
         os.write(master, b"echo hi\r")
-        out = read_until(master, b"C2", timeout=12.0)
+        out = read_until(master, b"alice$ ", timeout=12.0)
         if (b"HI_TERM" not in out or
-                b"C1" not in out or b"C2" not in out or
-                b"TITLE" in out or b"2;TI" in out):
-            print(f"[-] Step 5: Multi-chunk TERM_IO/OSC filter mismatch. "
+                b"C1" not in out or
+                b"\x1b[1;1H\x1b[?25lC2\x1b[?25h" not in out or
+                b"TITLE" in out or b"2;TI" in out or
+                b"1049" in out or b">c" in out or b"4;m" in out):
+            print(f"[-] Step 5: Multi-chunk TERM_IO/xterm filter mismatch. "
                   f"Buffer: {repr(out[-400:])}", flush=True)
             sys.exit(1)
         drain(master, 0.2, 0.5)
