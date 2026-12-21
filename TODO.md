@@ -3838,6 +3838,34 @@ have been resolved and archived.
         clamped at `Line 10/10` row 10, `SE.COM` unchanged at 44,800 B with
         `+4,608 B` TPA headroom and `+2,560 B` CCP headroom).
 
+  - [x] **Bug 2.1.181: `TERM.PRL` `STR_VT_RESET` Emits `\x1b[?1049l`,
+    Causing `minicom v2.8` `SIGSEGV` Across Connection Stages [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`) with Debian Bookworm `minicom v2.8` on Raspberry Pi 5.
+    - *Reference*: `STR_VT_RESET`, `TERM_DO_KEYEX`, `PROMPT_LOGIN_MODAL`,
+      `TERM_START_PTY`, `TERM_CLEAN_EXIT` (`plugins/term.asm`).
+    - *Symptom*: Launching `TERM.PRL` from `SE.COM` immediately terminates
+      `minicom v2.8` with `SIGSEGV` (`rc=-11`) before any modal is drawn
+      (leaving `SE.COM`'s Splash screen intact), and repeats at subsequent
+      connection/exit transitions.
+    - *Root Cause*: Commit `cb7c35e` (Bug 2.1.151) prepended xterm-only
+      `\x1b[?1049l` (restore alternate screen buffer) to `STR_VT_RESET`,
+      which was emitted unconditionally at 7 stage transitions (including
+      pre-PTY modals). Isolated PTY testing against `minicom v2.8`
+      (`120x41`) proved `\x1b[?1049l` alone triggers `SIGSEGV` (`rc=-11`),
+      while pure VT100/VT102 sequences (`\x1b[?25l`, `\x1b[?1l`, `\x1b>`,
+      `\x1b[r`, `\x1b[0m\x1b[2J\x1b[H`) parse cleanly.
+    - *Resolution*:
+      - Removed `\x1b[?1049l` from `STR_VT_RESET` (`plugins/term.asm`),
+        retaining pure VT100/VT102 `\x1b[?1l\x1b>\x1b[r\x1b[0m\x1b[2J\x1b[H`
+        for post-PTY reset/exit paths (`TIL_CONN_LOST`, `TIL_REMOTE_EOF`,
+        `TERM_CLOSE_LOGIN`, `TERM_CLEAN_EXIT`).
+      - Split shared tail `STR_VT_CLEAR` (`\x1b[0m\x1b[2J\x1b[H`) for
+        pre-PTY transitions (`TERM_DO_KEYEX`, `PROMPT_LOGIN_MODAL`,
+        `TERM_START_PTY`).
+      - Updated `tests/test_term_plugin_emu.py` Step 6 to assert pure VT100
+        reset (`\x1b[?1l\x1b>\x1b[r`) and forbid `1049l` emission.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

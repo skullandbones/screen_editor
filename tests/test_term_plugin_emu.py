@@ -871,12 +871,13 @@ def main():
         os.write(master, b"q")
         out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if (b"^K: Editor keys" not in out
-                or b"\x1b[?1l\x1b>\x1b[?1049l" not in out):
-            print(f"[-] Step 6: Clean return / DECCKM reset missing. "
+                or b"\x1b[?1l\x1b>\x1b[r" not in out
+                or b"1049l" in out):
+            print(f"[-] Step 6: Clean return / VT100 reset invalid. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             sys.exit(1)
-        print("[+] Step 6: Ctrl+] resize, DECCKM/alt-screen reset, and "
-              "SE.COM return OK.", flush=True)
+        print("[+] Step 6: Ctrl+] resize, VT100 DECCKM/DECKPNM/DECSTBM reset "
+              "(no ?1049l), and SE.COM return OK.", flush=True)
 
         elapsed = time.monotonic() - t0
         print(f"[+] All TERM.PRL Emulator tests PASSED in {elapsed:.2f}s!",
