@@ -308,7 +308,7 @@ TERM_DO_KEYEX:
 TDK_NO_PSK:
 	; Display non-blocking status banner while X25519 runs
 	CALL	HOST_HIDE_CURSOR
-	LD	DE,STR_VT_RESET
+	LD	DE,STR_VT_CLEAR
 	CALL	PRINT_STR_Z
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
@@ -696,7 +696,7 @@ TSP_RX_OK:
 	LD	(IO_PLAIN_ACTIVE),A
 TSP_START_IO:
 	; Enter raw VT100 pass-through mode
-	LD	DE,STR_VT_RESET
+	LD	DE,STR_VT_CLEAR
 	CALL	PRINT_STR_Z
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
@@ -1244,7 +1244,7 @@ PROMPT_LOGIN_MODAL:
 	LD	(CUR_FIELD),A		; 0=User, 1=Pass
 
 	CALL	HOST_HIDE_CURSOR
-	LD	DE,STR_VT_RESET
+	LD	DE,STR_VT_CLEAR
 	CALL	PRINT_STR_Z
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
@@ -2633,9 +2633,11 @@ CALL_HBIOS:
 ;==============================================================================
 ; Read-Only Strings
 ;==============================================================================
+; Pure VT100/VT102 reset (omit xterm ?1049l: crashes minicom v2.8 SIGSEGV)
 STR_VT_RESET:
-	DB	1BH,"[?1l",1BH,">",1BH,"[?1049l"
-	DB	1BH,"[r",1BH,"[0m",1BH,"[2J",1BH,"[H",0
+	DB	1BH,"[?1l",1BH,">",1BH,"[r"
+STR_VT_CLEAR:
+	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",0
 STR_XTERM:	DB	"xterm"
 STR_VT100:	DB	"vt100"
 
