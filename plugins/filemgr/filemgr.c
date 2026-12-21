@@ -80,6 +80,9 @@ typedef struct {
     uint32_t tag_kb;
     int      cur_inv;
     int      col_rem;
+    int      ui_ready;
+    int      spin_active;
+    int      spin_idx;
 } fm_state_t;
 
 static int s_sort_mode_cmp = 0;
@@ -137,6 +140,57 @@ static void fm_emit_dashes(fm_state_t *st, int n)
     for (i = 0; i < n; i++) {
         st->host->putc('-');
     }
+}
+
+/*----------------------------------------------------------------------------
+ * XTreeGold-Style Busy Spinner (Row 1 Top-Right Header Bar)
+ *--------------------------------------------------------------------------*/
+static void fm_spin_start(fm_state_t *st, const char *label)
+{
+    if (!st->ui_ready || st->cols < 20) {
+        return;
+    }
+    if (st->host->hide_cursor) {
+        st->host->hide_cursor();
+    }
+    st->spin_idx = 0;
+    st->spin_active = 1;
+    st->host->locate(1, (uint8_t)(st->cols - 11));
+    fm_inv_on(st);
+    st->host->print_str(label);
+    st->host->print_str(" [|]");
+    fm_inv_off(st);
+    fflush(stdout);
+}
+
+static void fm_spin_tick(fm_state_t *st)
+{
+    static const char frames[4] = { '|', '/', '-', '\\' };
+    if (!st->spin_active || st->cols < 20) {
+        return;
+    }
+    st->spin_idx = (st->spin_idx + 1) & 3;
+    st->host->locate(1, (uint8_t)(st->cols - 2));
+    fm_inv_on(st);
+    st->host->putc(frames[st->spin_idx]);
+    fm_inv_off(st);
+    fflush(stdout);
+}
+
+static void fm_spin_stop(fm_state_t *st)
+{
+    int i;
+    if (!st->spin_active || st->cols < 20) {
+        return;
+    }
+    st->spin_active = 0;
+    st->host->locate(1, (uint8_t)(st->cols - 11));
+    fm_inv_on(st);
+    for (i = 0; i < 11; i++) {
+        st->host->putc(' ');
+    }
+    fm_inv_off(st);
+    fflush(stdout);
 }
 
 static void fm_update_geometry(fm_state_t *st)
@@ -324,7 +378,9 @@ static void fm_scan_dir(fm_state_t *st)
 {
     DIR *dp;
     struct dirent *de;
+    int scanned = 0;
 
+    fm_spin_start(st, "Scan   ");
     st->file_count = 0;
     st->file_cur = 0;
     st->file_top = 0;
@@ -346,6 +402,9 @@ static void fm_scan_dir(fm_state_t *st)
             struct stat sb;
             fm_file_entry_t *e;
             int is_dir;
+            if (((++scanned) & 7) == 0) {
+                fm_spin_tick(st);
+            }
             if (strcmp(de->d_name, ".") == 0 ||
                 strcmp(de->d_name, "..") == 0) {
                 continue;
@@ -376,6 +435,7 @@ static void fm_scan_dir(fm_state_t *st)
         qsort(st->files, (size_t)st->file_count,
               sizeof(fm_file_entry_t), fm_cmp_files);
     }
+    fm_spin_stop(st);
 }
 
 static void fm_adjust_scroll(int cur, int *top, int vis)
@@ -578,6 +638,8 @@ static void fm_render_all(fm_state_t *st)
     fm_emit_str(st, buf);
     fm_pad_spaces(st);
     fm_inv_off(st);
+    st->ui_ready = 1;
+    st->spin_active = 0;
 }
 
 /*----------------------------------------------------------------------------
@@ -792,11 +854,13 @@ static void fm_view_file(fm_state_t *st)
 /*----------------------------------------------------------------------------
  * File Operations (Copy, Move, Rename, Delete, Direct Edit)
  *--------------------------------------------------------------------------*/
-static int fm_copy_one(const char *src_path, const char *dst_path)
+static int fm_copy_one(fm_state_t *st, const char *src_path,
+                       const char *dst_path)
 {
     FILE *in, *out;
     unsigned char buf[4096];
     size_t n;
+    int chunks = 0;
 
     if (strcmp(src_path, dst_path) == 0) {
         return -1;
@@ -814,7 +878,11 @@ static int fm_copy_one(const char *src_path, const char *dst_path)
             fclose(out);
             return -1;
         }
+        if (((++chunks) & 15) == 0) {
+            fm_spin_tick(st);
+        }
     }
+    fm_spin_tick(st);
     fclose(in);
     fclose(out);
     return 0;
@@ -841,15 +909,19 @@ static void fm_do_copy_or_move(fm_state_t *st, int is_move)
     } else {
         fm_join_path(dst, sizeof(dst), st->cur_dir, target);
     }
+    fm_spin_start(st, is_move ? "Moving " : "Copying");
     if (is_move) {
         if (rename(src, dst) != 0) {
-            if (fm_copy_one(src, dst) == 0) {
+            if (fm_copy_one(st, src, dst) == 0) {
                 unlink(src);
             }
+        } else {
+            fm_spin_tick(st);
         }
     } else {
-        fm_copy_one(src, dst);
+        fm_copy_one(st, src, dst);
     }
+    fm_spin_stop(st);
     fm_scan_dir(st);
 }
 
@@ -869,7 +941,10 @@ static void fm_do_rename(fm_state_t *st)
     }
     fm_join_path(src, sizeof(src), st->cur_dir, st->files[st->file_cur].name);
     fm_join_path(dst, sizeof(dst), st->cur_dir, target);
+    fm_spin_start(st, "Rename ");
     rename(src, dst);
+    fm_spin_tick(st);
+    fm_spin_stop(st);
     fm_build_tree(st);
     fm_scan_dir(st);
 }
@@ -886,19 +961,23 @@ static void fm_do_delete(fm_state_t *st)
             "Delete selected / tagged file(s)?", "[Y]es", "[N]o")) {
         return;
     }
+    fm_spin_start(st, "Delete ");
     if (st->tag_count > 0) {
         for (i = 0; i < st->file_count; i++) {
             if (st->files[i].tagged && !st->files[i].is_dir) {
                 fm_join_path(full, sizeof(full), st->cur_dir,
                              st->files[i].name);
                 unlink(full);
+                fm_spin_tick(st);
             }
         }
     } else if (!st->files[st->file_cur].is_dir) {
         fm_join_path(full, sizeof(full), st->cur_dir,
                      st->files[st->file_cur].name);
         unlink(full);
+        fm_spin_tick(st);
     }
+    fm_spin_stop(st);
     fm_scan_dir(st);
 }
 

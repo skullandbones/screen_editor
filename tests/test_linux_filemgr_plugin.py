@@ -203,17 +203,19 @@ def run_test():
             read_until(master, b"[FILEMGR]", timeout=5.0)
             drain_pty(master)
 
-            # Copy alpha.txt -> copy1.txt
+            # Copy alpha.txt -> copy1.txt (and verify busy spinner)
             os.write(master, b"c")
             read_until(master, b"Copy To", timeout=5.0)
             os.write(master, b"copy1.txt\r")
-            read_until(master, b"copy1.txt", timeout=5.0)
-            drain_pty(master)
-            if not os.path.isfile(os.path.join(tmpdir, "copy1.txt")):
-                print("[-] Step 3: copy1.txt missing on disk.", flush=True)
+            out_cp = read_until(master, b"copy1.txt", timeout=5.0)
+            out_cp += drain_pty(master)
+            if (not os.path.isfile(os.path.join(tmpdir, "copy1.txt"))
+                    or b"Copying [|]" not in out_cp):
+                print(f"[-] Step 3: copy1.txt or Copy spinner missing. "
+                      f"Buffer: {repr(out_cp[-300:])}", flush=True)
                 return False
-            print("[+] Step 3: Tag, Sort, Filter, Viewer, and Copy verified.",
-                  flush=True)
+            print("[+] Step 3: Tag, Sort, Filter, Viewer, Copy, and spinner "
+                  "verified.", flush=True)
 
             print("[*] Step 4: Testing subdirectory descent (docs/) and '..' "
                   "ascent...", flush=True)

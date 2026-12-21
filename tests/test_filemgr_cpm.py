@@ -299,8 +299,9 @@ def run_test():
             os.write(master, b"\r")
             out_cp1 = read_until(master, b"Dst:C1:", timeout=15.0)
             out_cp1 += drain_pty(master, idle_s=0.25, max_s=0.8)
-            if b"ALPHA   .TXT" not in out_cp1:
-                print(f"[-] Step 4: Default C1: copy failed. "
+            if (b"ALPHA   .TXT" not in out_cp1
+                    or b"Copying [|]" not in out_cp1):
+                print(f"[-] Step 4: Default C1: copy / spinner failed. "
                       f"Buffer: {repr(out_cp1[-300:])}", flush=True)
                 return False
 
@@ -309,11 +310,39 @@ def run_test():
             read_until(master, b"[C1:", timeout=10.0)
             drain_pty(master, idle_s=0.15, max_s=0.4)
             os.write(master, b"\x08\x08\x08C0:COPY1.TXT\r")
-            out_cp2 = read_until(master, b"COPY1", timeout=15.0)
-            if b"COPY1" not in out_cp2:
-                print(f"[-] Step 4: COPY1.TXT not listed after edited copy. "
+            out_cp2 = read_until(master, b"COPY1   .TXT", timeout=15.0)
+            out_cp2 += drain_pty(master, idle_s=0.2, max_s=0.5)
+            if (b"COPY1   .TXT" not in out_cp2
+                    or b"Copying [|]" not in out_cp2):
+                print(f"[-] Step 4: COPY1.TXT / spinner missing after copy. "
                       f"Buffer: {repr(out_cp2[-300:])}", flush=True)
                 return False
+
+            # Copy ALPHA.TXT -> C0:DELME.TXT then Delete to verify Delete spin
+            os.write(master, b"c")
+            read_until(master, b"[C1:", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.4)
+            os.write(master, b"\x08\x08\x08C0:DELME.TXT\r")
+            read_until(master, b"DELME   .TXT", timeout=15.0)
+            drain_pty(master, idle_s=0.2, max_s=0.5)
+            os.write(master, b"f")
+            read_until(master, b"Filter Mask", timeout=10.0)
+            os.write(master, b"DELME.TXT\r")
+            read_until(master, b"Files:1", timeout=15.0)
+            drain_pty(master, idle_s=0.2, max_s=0.5)
+            os.write(master, b"d")
+            read_until(master, b"Delete", timeout=10.0)
+            os.write(master, b"y")
+            out_del = read_until(master, b"Files:0", timeout=15.0)
+            out_del += drain_pty(master, idle_s=0.2, max_s=0.5)
+            if b"Delete  [|]" not in out_del:
+                print(f"[-] Step 4: Delete spinner missing. "
+                      f"Buffer: {repr(out_del[-300:])}", flush=True)
+                return False
+            os.write(master, b"f")
+            read_until(master, b"Filter Mask", timeout=10.0)
+            os.write(master, b"*.*\r")
+            read_until(master, b"ALPHA", timeout=15.0)
             drain_pty(master)
             # Full-screen Ctrl+K Help in 80x24 mode
             os.write(master, b"\x0b")
