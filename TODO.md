@@ -3893,6 +3893,27 @@ have been resolved and archived.
         around `\x1b[1;1H`, `\x1b[?25lC2`, and `\x1b[?25h`, asserting exact
         filtered output `\x1b[1;1H\x1b[?25lC2\x1b[?25h`.
 
+  - [x] **Bug 2.1.183: `TERM.PRL` Leaves Stale `vi` Screen on Display After
+    Exiting `vi` When `\x1b[?1049l` Is Dropped [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`) with `minicom v2.8`.
+    - *Reference*: `TERM_OUT_BYTE` / `TOB_Q_CHK` (`plugins/term.asm`).
+    - *Symptom*: Exiting Linux `vi` (`:q`) inside `TERM.PRL` leaves the full
+      `vi` screen (`~` rows and file text) visible above the shell prompt
+      instead of clearing back to a clean prompt.
+    - *Root Cause*: Bug 2.1.182 silently dropped `\x1b[?1049l` (`rmcup`) to
+      prevent `minicom v2.8` from segfaulting. Because `vi` relies on
+      `\x1b[?1049l` to switch away from its full-screen buffer rather than
+      emitting `\x1b[2J`, dropping it to 0 bytes left the `vi` canvas intact.
+    - *Resolution*:
+      - Updated `TOB_Q_CHK` in `plugins/term.asm` so alt-screen exit
+        sequences (`\x1b[?1049l`, `\x1b[?1047l`, `\x1b[?47l`) translate to
+        `STR_VT_CLEAR` (`\x1b[0m\x1b[2J\x1b[H`), clearing the full-screen
+        app cleanly before the shell prompt while still blocking `\x1b[?1049l`
+        from reaching `minicom v2.8`.
+      - Updated `tests/test_term_plugin_emu.py` Step 5 to assert exact
+        translation `\x1b[1;1H\x1b[?25lC2\x1b[0m\x1b[2J\x1b[H\x1b[?25h`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
