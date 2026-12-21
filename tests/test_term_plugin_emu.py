@@ -803,9 +803,10 @@ def main():
 
         os.write(master, b"echo hi\r")
         out = read_until(master, b"alice$ ", timeout=12.0)
+        exp_filt = b"\x1b[1;1H\x1b[?25lC2\x1b[0m\x1b[2J\x1b[H\x1b[?25h"
         if (b"HI_TERM" not in out or
                 b"C1" not in out or
-                b"\x1b[1;1H\x1b[?25lC2\x1b[?25h" not in out or
+                exp_filt not in out or
                 b"TITLE" in out or b"2;TI" in out or
                 b"1049" in out or b">c" in out or b"4;m" in out):
             print(f"[-] Step 5: Multi-chunk TERM_IO/xterm filter mismatch. "

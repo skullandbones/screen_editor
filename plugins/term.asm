@@ -1214,7 +1214,20 @@ TOB_Q_FINAL:
 	JR	NZ,TOB_Q_EMIT_E
 TOB_Q_CHK:
 	CALL	TOB_IS_ALTSCR
-	RET	Z			; Drop ESC[?1049h/l, 1047h/l, 47h/l
+	JR	NZ,TOB_Q_EMIT_E
+	; Alt-screen enter (?1049h/1047h/47h): drop silently.
+	; Alt-screen exit  (?1049l/1047l/47l): emit VT100 clear+home so
+	; exiting vi/less/htop clears the full-screen canvas before prompt.
+	LD	A,E
+	CP	'l'
+	RET	NZ
+	PUSH	BC
+	PUSH	HL
+	LD	DE,STR_VT_CLEAR
+	CALL	PRINT_STR_Z
+	POP	HL
+	POP	BC
+	RET
 TOB_Q_EMIT_E:
 	PUSH	DE
 	CALL	TOB_FLUSH_CSIQ
