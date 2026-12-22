@@ -413,6 +413,7 @@ static void exec_grep_args(u8 argc, char **argv, u8 from_ccp)
         o.show_hdr = 0;
     }
 
+    con_spin_begin();
     for (i = 0; i < ntargets && !o.aborted; i++) {
         if (is_fat_spec(targets[i])) {
             fat_scan_spec(&o, targets[i]);
@@ -422,6 +423,7 @@ static void exec_grep_args(u8 argc, char **argv, u8 from_ccp)
             cpm_scan_spec(&o, targets[i]);
         }
     }
+    con_spin_end();
 
     if (o.aborted) {
         g_aborted = 0;
@@ -656,7 +658,9 @@ static void run_interactive(void)
                     continue;
                 }
             }
+            con_spin_begin();
             net_probe_unit(s_net_unit);
+            con_spin_end();
             continue;
         }
 

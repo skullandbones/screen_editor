@@ -200,6 +200,7 @@ static u8 send_cpn_pkt(u8 fnc, u8 tx_len)
     u8 ack, sum, i;
 
     while (tries--) {
+        con_spin_tick();
         if (!ser_write_byte(CPN_ENQ)) return 0;
         if (!ser_wait_ack(&ack) || ack != CPN_ACK) continue;
 

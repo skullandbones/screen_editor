@@ -17,6 +17,10 @@ static char s_draft[GREP_CMD_MAX];
 static u8  s_bdos_fn;
 static u16 s_bdos_de;
 static u8  s_bdos_ret;
+static u8  s_spin_on;
+static u8  s_spin_shown;
+static u8  s_spin_idx;
+static u8  s_spin_div;
 
 u8 bdos_raw(u8 fn, u16 de)
 {
@@ -51,6 +55,63 @@ static void con_raw_putc(char c)
     bdos_raw(6, (u16)(u8)c);
 }
 
+static void con_raw_puts(const char *s)
+{
+    while (*s) {
+        con_raw_putc(*s++);
+    }
+}
+
+void con_spin_clear(void)
+{
+    if (!s_spin_shown) {
+        return;
+    }
+    s_spin_shown = 0;
+    con_raw_puts("\r \r\x1b[?25h");
+}
+
+void con_spin_begin(void)
+{
+    s_spin_on = 1;
+    s_spin_shown = 0;
+    s_spin_idx = 0;
+    s_spin_div = 0;
+}
+
+void con_spin_tick(void)
+{
+    static const char frames[4] = { '|', '/', '-', '\\' };
+
+    if (!s_spin_on || g_aborted) {
+        return;
+    }
+    if (!s_spin_shown) {
+        con_raw_puts("\x1b[?25l");
+        s_spin_shown = 1;
+    }
+    con_raw_putc('\r');
+    con_raw_putc(frames[s_spin_idx]);
+    s_spin_idx = (u8)((s_spin_idx + 1U) & 3U);
+}
+
+void con_spin_tick_div(void)
+{
+    if (!s_spin_on || g_aborted) {
+        return;
+    }
+    s_spin_div++;
+    if ((s_spin_div & 3U) == 0) {
+        con_spin_tick();
+    }
+}
+
+void con_spin_end(void)
+{
+    s_spin_on = 0;
+    con_spin_clear();
+}
+
 void con_pager_reset(void)
 {
     g_pager_line = 0;
@@ -62,9 +123,7 @@ static void con_pager_pause(void)
     const char *p;
     u8 ch;
 
-    for (p = msg; *p; p++) {
-        con_raw_putc(*p);
-    }
+    con_raw_puts(msg);
     for (;;) {
         ch = con_wait_raw();
         if (ch == ' ') {
@@ -93,6 +152,9 @@ void con_putc(char c)
 {
     if (g_aborted) {
         return;
+    }
+    if (s_spin_shown) {
+        con_spin_clear();
     }
     if (c == '\n') {
         con_raw_putc('\r');
@@ -282,6 +344,7 @@ u8 con_readline(const char *prompt, char *buf, u8 maxlen)
     u8 hidx = g_hist_count;
     u8 k, i;
 
+    con_spin_clear();
     buf[0] = 0;
     s_draft[0] = 0;
     redraw_line(prompt, buf, 0, 0, 0);

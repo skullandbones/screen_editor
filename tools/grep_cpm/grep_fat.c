@@ -176,6 +176,7 @@ u8 fat_scan_spec(GrepOpts *o, const char *spec)
         return 0;
     }
     set_hbios_disk_unit(unit);
+    con_spin_tick();
     fr = f_mount(&s_fatfs, "", 1);
     if (fr != FR_OK) {
         con_puts("grep: cannot mount FAT on U");
@@ -253,6 +254,7 @@ u8 fat_scan_spec(GrepOpts *o, const char *spec)
             if (f_readdir(&s_dir, &s_fno) != FR_OK || s_fno.fname[0] == 0) {
                 break;
             }
+            con_spin_tick_div();
             if (s_fno.fname[0] == '.'
                 && (s_fno.fname[1] == 0
                     || (s_fno.fname[1] == '.' && s_fno.fname[2] == 0))) {

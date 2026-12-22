@@ -205,6 +205,7 @@ static u8 scan_drive_user(GrepOpts *o, u8 drv, u8 usr,
 
     cpm_set_drive(drv);
     cpm_set_user(usr);
+    con_spin_tick();
     bdos_raw(26, (u16)s_dma);
 
     for (i = 0; i < 36; i++) {
@@ -217,6 +218,7 @@ static u8 scan_drive_user(GrepOpts *o, u8 drv, u8 usr,
     res = bdos_raw(17, (u16)s_fcb);
     while (res <= 3 && count < CPM_MAX_FILES) {
         u8 *ent = s_dma + ((u16)res * 32U);
+        con_spin_tick_div();
         if (!name_in_list(ent + 1, count)) {
             for (i = 0; i < 11; i++) {
                 g_work.cpm_dirs[count][i] = (u8)(ent[1 + i] & 0x7F);
