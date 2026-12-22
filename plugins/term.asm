@@ -2854,10 +2854,12 @@ CALL_HBIOS:
 ; Read-Only Strings
 ;==============================================================================
 ; Pure VT100/VT102 reset (omit xterm ?1049l: crashes minicom v2.8 SIGSEGV)
+; Include ?7h (DECAWM) so terminals defaulting to wrap-off (e.g. minicom
+; without -w) auto-wrap long shell output instead of truncating at right col.
 STR_VT_RESET:
 	DB	1BH,"[?1l",1BH,">",1BH,"[r"
 STR_VT_CLEAR:
-	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",0
+	DB	1BH,"[?7h",1BH,"[0m",1BH,"[2J",1BH,"[H",0
 STR_XTERM:	DB	"xterm"
 STR_VT100:	DB	"vt100"
 

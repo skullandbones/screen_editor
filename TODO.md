@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (182 Bugs Resolved;
+- **Status**: Active / 0 Open (186 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.180 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.184 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3913,6 +3913,26 @@ have been resolved and archived.
         from reaching `minicom v2.8`.
       - Updated `tests/test_term_plugin_emu.py` Step 5 to assert exact
         translation `\x1b[1;1H\x1b[?25lC2\x1b[0m\x1b[2J\x1b[H\x1b[?25h`.
+
+  - [x] **Bug 2.1.184: `TERM.PRL` Truncates Long Lines at Right Margin When
+    `minicom` Starts Without `-w` (DECAWM Off) [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`) with `minicom v2.8` (`minicom -D /dev/ttyUSB0`).
+    - *Reference*: `STR_VT_CLEAR` / `TSP_START_IO` (`plugins/term.asm`).
+    - *Symptom*: Running `make all` inside `TERM.PRL` loses text past column
+      120 because lines do not wrap; trailing characters (e.g. `\`) overwrite
+      column 120 in place.
+    - *Root Cause*: `minicom` disables VT100 auto-wrap (`DECAWM`) by default
+      unless launched with `-w` or sent `ESC[?7h`, while Linux shells and
+      build tools under `TERM=xterm`/`vt100` assume `am` (auto-wrap) is on.
+      `TERM.PRL` cleared the screen with `\x1b[0m\x1b[2J\x1b[H` without
+      enabling `DECAWM`.
+    - *Resolution*:
+      - Prepended `\x1b[?7h` (`DECAWM` enable auto-wrap) to `STR_VT_CLEAR` in
+        `plugins/term.asm`, activating line wrap on PTY pass-through entry
+        (`TSP_START_IO`), alt-screen exit (`TOB_Q_CHK`), and `STR_VT_RESET`.
+      - Updated `tests/test_term_plugin_emu.py` Steps 5 and 6 to assert
+        `\x1b[?7h` on PTY entry, alt-screen exit, and clean return to `SE.COM`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
