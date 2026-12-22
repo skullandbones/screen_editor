@@ -1117,6 +1117,74 @@ Options include `--list` to enumerate targets, `--only <list>` to run a subset,
 `--verbose` for live streaming output, and `--clean` to clean each target
 before building.
 
+### 6.4 Building Release Snapshots (`RELEASES/`)
+`create_releases.py` creates and populates a top-level `RELEASES/` directory
+(gitignored) with a flat, deduplicated snapshot of all latest build artifacts
+grouped by OS-CPU directory, along with generated technical reports and
+SHA-256 checksums:
+
+```bash
+# Full clean build of all 19 core targets + companion tools, then snapshot:
+python3 create_releases.py --build --clean --verify
+
+# Snapshot existing build outputs without rebuilding:
+python3 create_releases.py --verify
+
+# Custom output directory or explicit Linux architecture label:
+python3 create_releases.py --arch Linux-x86-64 --output /tmp/SE_RELEASES
+```
+
+#### Command-Line Options
+- `--build`: Runs `build_all_variants.py` (all 19 core targets) plus companion
+  CP/M targets (`make crc32-com`, `make grep-com`, `make secz80`) before
+  populating `RELEASES/`.
+- `--clean`: Deletes the existing `RELEASES/` tree before repopulating.
+  Without `--clean`, sibling `Linux-<other-arch>/` directories are preserved
+  so running on both `x86_64` and `aarch64` hosts accumulates a combined
+  multi-architecture snapshot.
+- `--verify`: Validates every file listed in `RELEASES/SHA256SUMS` and asserts
+  that every OS-CPU directory is non-empty.
+- `--arch <label>`: Overrides auto-detected Linux directory name
+  (`Linux-x86-64` on `x86_64`, `Linux-ARM64` on `aarch64`).
+- `--output <path>`: Writes the snapshot to a custom target path instead of
+  `<repo_root>/RELEASES`.
+
+#### Generated `RELEASES/` Layout
+```text
+RELEASES/
+├── MANIFEST.txt       # Snapshot metadata, per-OS summary, full file list
+├── SHA256SUMS         # SHA-256 checksums (verify via sha256sum -c SHA256SUMS)
+├── CPM-80/            # SE.COM, SEC.COM, SEC_CZ80.COM, GIT.COM, GREP.COM,
+│                      # CRC32.COM, PLUGIN.CFG, guides, 21 RomWBW plugins
+├── SECZ80/            # Native CP/M-80 SECZ80 C compiler suite, runtime
+│                      # objects (CRT0*.OBJ), LIBC/LIBFLOAT, CRLF *.H headers
+├── CPM-86/            # Populated automatically when SE.CMD is present
+├── CPM-NEXT/          # SE_NEXT.COM, PLUGIN.CFG, 11 4K/8K Next plugins
+├── NEXT/              # SE.NEX, SE, .se, HELPNEXT.OVL (NextZXOS)
+├── Linux-<ARCH>/      # All 12 Linux executables/launchers flat, shared
+│                      # plugins/{PLUGIN.CFG, *.so}, and supporting runtime
+│                      # libraries under ports/{a68,java,perl,python}/
+└── DOCS/              # RELEASE_NOTES.md, TPA_REPORT.txt, PLUGIN_ABI_REPORT,
+                       # PLUGIN_VERSIONS.txt, guides, LICENSE, CPMTXT/*.TXT
+```
+
+#### Running & Verifying Staged Binaries In Place
+- **Checksum verification**:
+  ```bash
+  cd RELEASES && sha256sum -c SHA256SUMS
+  ```
+- **Linux editors**: Run directly inside `RELEASES/Linux-<ARCH>/` so all 12
+  ports autoload `plugins/PLUGIN.CFG` and `plugins/*.so` automatically:
+  ```bash
+  cd RELEASES/Linux-ARM64   # or Linux-x86-64
+  ./se-linux                # or ./se-rs, ./se-cpp, ./se-py, ./se-java, ...
+  ```
+  Launcher ports (`se-a68`, `se-pl`, `se-java`, `se-py`) resolve their
+  supporting runtime libraries under `ports/{a68,perl,java,python}/` relative
+  to the launcher directory even when invoked from another working directory.
+- **CP/M-80 & Next**: Copy the flat files inside `RELEASES/CPM-80/` or
+  `RELEASES/CPM-NEXT/` onto a CP/M drive/user area to run directly in place.
+
 ---
 
 ## 7. Quality Assurance & Static Checks

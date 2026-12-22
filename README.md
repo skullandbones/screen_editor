@@ -297,6 +297,22 @@ and RomWBW SC131/RC2014 (`CCP` preserved, `+1,331 B` headroom below `0xD000`):
   1.2 (`NET:*.ASM`, `-r NET:/` via HBIOS Char Unit `1..7`).
 - Full CLI and REPL reference: [docs/GREP.TXT](docs/GREP.TXT).
 
+### Building Release Snapshots (`RELEASES/`)
+
+To build all 19 core variants plus companion CP/M tools and populate a flat,
+checksummed `RELEASES/` tree (`CPM-80/`, `SECZ80/`, `CPM-NEXT/`, `NEXT/`,
+`Linux-<ARCH>/`, and `DOCS/CPMTXT/`):
+
+```bash
+python3 create_releases.py --build --clean --verify
+```
+
+- Snapshot existing build outputs without rebuilding:
+  `python3 create_releases.py --verify`.
+- Full options, layout details, multi-architecture accumulation, and in-place
+  execution notes:
+  [BUILD_SETUP.md](docs/BUILD_SETUP.md#64-building-release-snapshots-releases).
+
 ---
 
 ## Python Environment & Automated Tools
