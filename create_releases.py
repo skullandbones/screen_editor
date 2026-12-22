@@ -16,7 +16,8 @@ library subdirectories preserved where needed), plus a DOCS/ directory:
       *.md / LICENSE
       CPMTXT/*.TXT
     CPM-80/               (SE.COM, SEC.COM, GIT.COM, GREP.COM, plugins once,
-                           PLUGIN.CFG, *.TXT, SECZ80/ toolchain & libs)
+                           PLUGIN.CFG, *.TXT)
+    SECZ80/               (SECZ80 native CP/M-80 C compiler toolchain & libs)
     CPM-86/               (included automatically if SE.CMD is present)
     CPM-NEXT/             (SE_NEXT.COM, PLUGIN.CFG, 4K/8K Next plugins)
     NEXT/                 (SE.NEX, SE, .se, HELPNEXT.OVL)
@@ -350,7 +351,7 @@ def populate_cpm80(
     repo_root: str, rel_root: str, entries: list[dict[str, object]],
     warnings: list[str]
 ) -> None:
-    """Populate flat RELEASES/CPM-80/ (deduplicated plugins + SECZ80/)."""
+    """Populate flat RELEASES/CPM-80/ with deduplicated plugins."""
     cpm_root = os.path.join(rel_root, "CPM-80")
     reset_dir(cpm_root)
 
@@ -376,34 +377,42 @@ def populate_cpm80(
             os.path.join(cpm_root, os.path.basename(guide)),
         )
 
-    # Supporting SECZ80 native C toolchain & libraries under CPM-80/SECZ80/
+    entries.append(record_bundle(rel_root, "CPM-80", "Z80 / Z180",
+                                 cpm_root, bins))
+
+
+def populate_secz80(
+    repo_root: str, rel_root: str, entries: list[dict[str, object]]
+) -> None:
+    """Populate top-level RELEASES/SECZ80/ native CP/M-80 C toolchain."""
     secz_bins = [
         b for b in SECZ80_CPM_BINS
         if os.path.isfile(os.path.join(repo_root, b))
     ]
-    if secz_bins:
-        secz_dir = os.path.join(cpm_root, "SECZ80")
-        ensure_dir(secz_dir)
-        for b in secz_bins:
-            copy_file(os.path.join(repo_root, b), os.path.join(secz_dir, b))
-        for lib_rel in SECZ80_CPM_LIBS:
-            copy_file(
-                os.path.join(repo_root, lib_rel),
-                os.path.join(secz_dir, os.path.basename(lib_rel)),
-            )
-        inc_dir = os.path.join(repo_root, "tools", "secz80", "include")
-        for hdr in sorted(glob.glob(os.path.join(inc_dir, "*.h"))):
-            up_name = os.path.basename(hdr).upper()
-            if is_cpm_83(up_name):
-                copy_text_crlf(hdr, os.path.join(secz_dir, up_name))
+    secz_dir = os.path.join(rel_root, "SECZ80")
+    if not secz_bins:
+        if os.path.isdir(secz_dir):
+            shutil.rmtree(secz_dir)
+        return
+    reset_dir(secz_dir)
+    for b in secz_bins:
+        copy_file(os.path.join(repo_root, b), os.path.join(secz_dir, b))
+    for lib_rel in SECZ80_CPM_LIBS:
         copy_file(
-            os.path.join(repo_root, "docs", "SEZGUIDE.TXT"),
-            os.path.join(secz_dir, "SEZGUIDE.TXT"),
+            os.path.join(repo_root, lib_rel),
+            os.path.join(secz_dir, os.path.basename(lib_rel)),
         )
-        bins.append(f"SECZ80/ ({len(secz_bins)} tools)")
-
-    entries.append(record_bundle(rel_root, "CPM-80", "Z80 / Z180",
-                                 cpm_root, bins))
+    inc_dir = os.path.join(repo_root, "tools", "secz80", "include")
+    for hdr in sorted(glob.glob(os.path.join(inc_dir, "*.h"))):
+        up_name = os.path.basename(hdr).upper()
+        if is_cpm_83(up_name):
+            copy_text_crlf(hdr, os.path.join(secz_dir, up_name))
+    copy_file(
+        os.path.join(repo_root, "docs", "SEZGUIDE.TXT"),
+        os.path.join(secz_dir, "SEZGUIDE.TXT"),
+    )
+    entries.append(record_bundle(rel_root, "SECZ80", "Z80 / Z180",
+                                 secz_dir, secz_bins))
 
 
 def populate_cpm86(
@@ -662,7 +671,10 @@ def populate_docs(
         "- **CPM-80**: Flat directory for RomWBW RC2014 / SC131 / 64K CP/M "
         "2.2 and CP/M 3.0 containing `SE.COM`, `SEC.COM`, `SEC_CZ80.COM`, "
         "`GIT.COM`, `GREP.COM`, deduplicated `.PRL`/`.OVL` plugins, "
-        "`PLUGIN.CFG`, CP/M guides, and the `SECZ80/` native C toolchain.",
+        "`PLUGIN.CFG`, and CP/M guides.",
+        "- **SECZ80**: Native CP/M-80 Z80/Z180 C compiler toolchain "
+        "(`SECZ80.COM`..`SEZPRL.COM`), runtime objects, libraries, and "
+        "CRLF headers.",
         "- **CPM-NEXT**: Flat directory for NextCPM (CP/M 3.0) on ZX "
         "Spectrum Next with `SE_NEXT.COM`, `PLUGIN.CFG`, and 4K/8K "
         "Slot-3-compatible plugins.",
@@ -867,6 +879,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[*] Populating release snapshot at {rel_root} "
           f"(host: {arch_label})...", flush=True)
     populate_cpm80(repo_root, rel_root, entries, warnings)
+    populate_secz80(repo_root, rel_root, entries)
     populate_cpm86(repo_root, rel_root, entries)
     populate_cpm_next(repo_root, rel_root, entries, warnings)
     populate_next_native(repo_root, rel_root, entries, warnings)
