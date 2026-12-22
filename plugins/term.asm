@@ -1319,21 +1319,40 @@ IDLE_WAIT_KBD:
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_TIMER
 	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,IWK_FALLBACK
 	LD	A,L
 	LD	(IDLE_T0),A
+	LD	A,(IDLE_TICKS)
+	LD	D,A
+	LD	E,0
 IWK_TMR_LP:
+	PUSH	DE
 	CALL	CON_RX_HAS_DATA
-	JR	NZ,IWK_WAKE
+	JR	NZ,IWK_WAKE_POP
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_TIMER
 	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,IWK_STEP_POP
 	LD	A,(IDLE_T0)
 	LD	B,A
 	LD	A,L
 	SUB	B
 	LD	HL,IDLE_TICKS
 	CP	(HL)
-	JR	C,IWK_TMR_LP
+	POP	DE
+	JR	NC,IWK_STEP_UP
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,IWK_TMR_LP
+	JR	IWK_STEP_UP
+IWK_WAKE_POP:
+	POP	DE
+	JR	IWK_WAKE
+IWK_STEP_POP:
+	POP	DE
 	JR	IWK_STEP_UP
 IWK_FALLBACK:
 	LD	A,(IDLE_TICKS)
@@ -2854,10 +2873,12 @@ CALL_HBIOS:
 ; Read-Only Strings
 ;==============================================================================
 ; Pure VT100/VT102 reset (omit xterm ?1049l: crashes minicom v2.8 SIGSEGV)
+; Include ?7h (DECAWM) so terminals defaulting to wrap-off (e.g. minicom
+; without -w) auto-wrap long shell output instead of truncating at right col.
 STR_VT_RESET:
 	DB	1BH,"[?1l",1BH,">",1BH,"[r"
 STR_VT_CLEAR:
-	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",0
+	DB	1BH,"[?7h",1BH,"[0m",1BH,"[2J",1BH,"[H",0
 STR_XTERM:	DB	"xterm"
 STR_VT100:	DB	"vt100"
 

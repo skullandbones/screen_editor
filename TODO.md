@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (182 Bugs Resolved;
+- **Status**: Active / 0 Open (188 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.180 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.186 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3913,6 +3913,74 @@ have been resolved and archived.
         from reaching `minicom v2.8`.
       - Updated `tests/test_term_plugin_emu.py` Step 5 to assert exact
         translation `\x1b[1;1H\x1b[?25lC2\x1b[0m\x1b[2J\x1b[H\x1b[?25h`.
+
+  - [x] **Bug 2.1.184: `TERM.PRL` Truncates Long Lines at Right Margin When
+    `minicom` Starts Without `-w` (DECAWM Off) [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`) with `minicom v2.8` (`minicom -D /dev/ttyUSB0`).
+    - *Reference*: `STR_VT_CLEAR` / `TSP_START_IO` (`plugins/term.asm`).
+    - *Symptom*: Running `make all` inside `TERM.PRL` loses text past column
+      120 because lines do not wrap; trailing characters (e.g. `\`) overwrite
+      column 120 in place.
+    - *Root Cause*: `minicom` disables VT100 auto-wrap (`DECAWM`) by default
+      unless launched with `-w` or sent `ESC[?7h`, while Linux shells and
+      build tools under `TERM=xterm`/`vt100` assume `am` (auto-wrap) is on.
+      `TERM.PRL` cleared the screen with `\x1b[0m\x1b[2J\x1b[H` without
+      enabling `DECAWM`.
+    - *Resolution*:
+      - Prepended `\x1b[?7h` (`DECAWM` enable auto-wrap) to `STR_VT_CLEAR` in
+        `plugins/term.asm`, activating line wrap on PTY pass-through entry
+        (`TSP_START_IO`), alt-screen exit (`TOB_Q_CHK`), and `STR_VT_RESET`.
+      - Updated `tests/test_term_plugin_emu.py` Steps 5 and 6 to assert
+        `\x1b[?7h` on PTY entry, alt-screen exit, and clean return to `SE.COM`.
+
+  - [x] **Bug 2.1.185: `CP/NET-TERM` Host PTY Reader Silently Drops Tail Output
+    and Fresh Shell Prompt When Build Output Exceeds 32KB `MAX_RING_BYTES`
+    [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`TERM.PRL`) with Linux host
+      bridge (`tests/hil/cpnet_term.py`).
+    - *Reference*: `_TermSession._reader_loop` (`tests/hil/cpnet_term.py`).
+    - *Symptom*: Running `make all` inside `TERM.PRL` stalls mid-line around
+      ~50 KB of received output (`SEZAS: OK -> ...`) and never displays the
+      final build output or fresh shell prompt even though `make all` has
+      completed on the Linux host.
+    - *Root Cause*: `_reader_loop()` unconditionally called `os.read(fd, 1024)`
+      even when `len(self.rx_buf) == MAX_RING_BYTES` (32,768 B) and discarded
+      `chunk[space:]`, throwing away the tail of `make all` and the subsequent
+      bash prompt whenever the host produced >32 KB faster than 115200-baud
+      serial could drain it.
+    - *Resolution*:
+      - Added `rx_space` backpressure event to `_TermSession` in
+        `tests/hil/cpnet_term.py`: `_reader_loop()` pauses reading from
+        `master_fd` when `space <= 0` and reads at most `min(1024, space)`
+        bytes, applying standard POSIX kernel PTY flow control with zero
+        dropped bytes. Wakes immediately on `read_chunk`, `read_chunk_rle`,
+        and `close_pty`.
+      - Added Step 7 in `tests/test_cpnet_term_proto.py` verifying >64 KB
+        lossless PTY output delivery with zero dropped tail or prompt.
+
+  - [x] **Bug 2.1.186: `TERM.PRL` Deadlocks in `IDLE_WAIT_KBD` on RC2014
+    Hardware Without CTC Timer When Remote Command Pauses Output [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 CP/M without 50Hz CTC timer
+      (`plugins/term.asm` -> `TERM.PRL`).
+    - *Reference*: `IDLE_WAIT_KBD` (`plugins/term.asm`).
+    - *Symptom*: Running a command that pauses output for >35ms (such as
+      `./create_releases.py` hashing 55 MB of files) causes `TERM.PRL` to
+      stop sending `TERM_IO` polls indefinitely until a key is pressed.
+    - *Root Cause*: Unlike `SWB_POLL`/`SRB_POLL`, `IDLE_WAIT_KBD` polled
+      HBIOS `SYSGET_TIMER` (`0xF8`/`0xD0`) without checking the HBIOS error
+      status (`A != 0`) and without a bounded iteration fallback. On RC2014
+      hardware without a CTC timer (`SYSGET_TIMER` returning error or static
+      `L`), `L - IDLE_T0` stayed 0 forever, trapping `IWK_TMR_LP` in an
+      infinite loop.
+    - *Resolution*:
+      - Updated `IDLE_WAIT_KBD` in `plugins/term.asm` to fall back to
+        `IWK_FALLBACK` when `SYSGET_TIMER` returns `A != 0`, and added a
+        bounded `DE = IDLE_TICKS * 256` iteration counter inside `IWK_TMR_LP`
+        so frozen timers exit cleanly and resume `TERM_IO` polling.
+      - Updated `tests/test_term_plugin_emu.py` (`TERMSIM.ASM`) to simulate a
+        frozen `SYSGET_TIMER` (`HL=0, DE=0, A=0`) across an empty idle poll
+        (`RIO_IDLE_WAIT`), verifying automatic recovery with zero keypresses.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

@@ -168,7 +168,15 @@ HH_OST:
 HH_SYSGET:
 \tLD\tA,C
 \tOR\tA
+\tJR\tZ,HHS_CIO
+\tCP\t0D0H
 \tJR\tNZ,SAVED_JP
+\t; Simulate RC2014 without CTC timer (SYSGET_TIMER frozen at 0)
+\tLD\tHL,0
+\tLD\tDE,0
+\tXOR\tA
+\tRET
+HHS_CIO:
 \tLD\tE,2
 \tRET
 
@@ -432,6 +440,8 @@ RIO_NORM:
 \tJP\tEMIT_IO_STR
 RIO_CHK_B:
 \tCP\t2
+\tJR\tZ,RIO_IDLE_WAIT
+\tCP\t4
 \tJR\tZ,RIO_B1
 \tCP\t3
 \tJR\tZ,RIO_B2
@@ -475,6 +485,13 @@ RIO_SNX:\tINC\tDE
 \tDJNZ\tRIO_SCN
 \tPOP\tDE
 \tPOP\tBC
+\tXOR\tA
+\tJR\tEMIT_IO_STR
+RIO_IDLE_WAIT:
+\t; Emit one empty idle poll (rx=0, flags=0) to exercise IDLE_WAIT_KBD
+\tLD\tA,4
+\tLD\t(IO_STAGE),A
+\tLD\tB,0
 \tXOR\tA
 \tJR\tEMIT_IO_STR
 RIO_B1:
@@ -792,6 +809,10 @@ def main():
             print(f"[-] Step 5: Remote BASH prompt missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             sys.exit(1)
+        if b"\x1b[?7h\x1b[0m\x1b[2J\x1b[H" not in out:
+            print(f"[-] Step 5: DECAWM (?7h) auto-wrap enable missing on "
+                  f"PTY entry. Buffer: {repr(out[-300:])}", flush=True)
+            sys.exit(1)
         if b"s3cr3t" in out:
             print(f"[-] Step 5: Plaintext password 's3cr3t' leaked! "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -803,7 +824,10 @@ def main():
 
         os.write(master, b"echo hi\r")
         out = read_until(master, b"alice$ ", timeout=12.0)
-        exp_filt = b"\x1b[1;1H\x1b[?25lC2\x1b[0m\x1b[2J\x1b[H\x1b[?25h"
+        exp_filt = (
+            b"\x1b[1;1H\x1b[?25lC2"
+            b"\x1b[?7h\x1b[0m\x1b[2J\x1b[H\x1b[?25h"
+        )
         if (b"HI_TERM" not in out or
                 b"C1" not in out or
                 exp_filt not in out or
@@ -877,7 +901,7 @@ def main():
         os.write(master, b"q")
         out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if (b"^K: Editor keys" not in out
-                or b"\x1b[?1l\x1b>\x1b[r" not in out
+                or b"\x1b[?1l\x1b>\x1b[r\x1b[?7h" not in out
                 or b"1049l" in out):
             print(f"[-] Step 6: Clean return / VT100 reset invalid. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
