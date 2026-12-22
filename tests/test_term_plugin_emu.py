@@ -168,7 +168,15 @@ HH_OST:
 HH_SYSGET:
 \tLD\tA,C
 \tOR\tA
+\tJR\tZ,HHS_CIO
+\tCP\t0D0H
 \tJR\tNZ,SAVED_JP
+\t; Simulate RC2014 without CTC timer (SYSGET_TIMER frozen at 0)
+\tLD\tHL,0
+\tLD\tDE,0
+\tXOR\tA
+\tRET
+HHS_CIO:
 \tLD\tE,2
 \tRET
 
@@ -432,6 +440,8 @@ RIO_NORM:
 \tJP\tEMIT_IO_STR
 RIO_CHK_B:
 \tCP\t2
+\tJR\tZ,RIO_IDLE_WAIT
+\tCP\t4
 \tJR\tZ,RIO_B1
 \tCP\t3
 \tJR\tZ,RIO_B2
@@ -475,6 +485,13 @@ RIO_SNX:\tINC\tDE
 \tDJNZ\tRIO_SCN
 \tPOP\tDE
 \tPOP\tBC
+\tXOR\tA
+\tJR\tEMIT_IO_STR
+RIO_IDLE_WAIT:
+\t; Emit one empty idle poll (rx=0, flags=0) to exercise IDLE_WAIT_KBD
+\tLD\tA,4
+\tLD\t(IO_STAGE),A
+\tLD\tB,0
 \tXOR\tA
 \tJR\tEMIT_IO_STR
 RIO_B1:

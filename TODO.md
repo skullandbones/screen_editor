@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (187 Bugs Resolved;
+- **Status**: Active / 0 Open (188 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.185 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.186 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3958,6 +3958,29 @@ have been resolved and archived.
         and `close_pty`.
       - Added Step 7 in `tests/test_cpnet_term_proto.py` verifying >64 KB
         lossless PTY output delivery with zero dropped tail or prompt.
+
+  - [x] **Bug 2.1.186: `TERM.PRL` Deadlocks in `IDLE_WAIT_KBD` on RC2014
+    Hardware Without CTC Timer When Remote Command Pauses Output [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 CP/M without 50Hz CTC timer
+      (`plugins/term.asm` -> `TERM.PRL`).
+    - *Reference*: `IDLE_WAIT_KBD` (`plugins/term.asm`).
+    - *Symptom*: Running a command that pauses output for >35ms (such as
+      `./create_releases.py` hashing 55 MB of files) causes `TERM.PRL` to
+      stop sending `TERM_IO` polls indefinitely until a key is pressed.
+    - *Root Cause*: Unlike `SWB_POLL`/`SRB_POLL`, `IDLE_WAIT_KBD` polled
+      HBIOS `SYSGET_TIMER` (`0xF8`/`0xD0`) without checking the HBIOS error
+      status (`A != 0`) and without a bounded iteration fallback. On RC2014
+      hardware without a CTC timer (`SYSGET_TIMER` returning error or static
+      `L`), `L - IDLE_T0` stayed 0 forever, trapping `IWK_TMR_LP` in an
+      infinite loop.
+    - *Resolution*:
+      - Updated `IDLE_WAIT_KBD` in `plugins/term.asm` to fall back to
+        `IWK_FALLBACK` when `SYSGET_TIMER` returns `A != 0`, and added a
+        bounded `DE = IDLE_TICKS * 256` iteration counter inside `IWK_TMR_LP`
+        so frozen timers exit cleanly and resume `TERM_IO` polling.
+      - Updated `tests/test_term_plugin_emu.py` (`TERMSIM.ASM`) to simulate a
+        frozen `SYSGET_TIMER` (`HL=0, DE=0, A=0`) across an empty idle poll
+        (`RIO_IDLE_WAIT`), verifying automatic recovery with zero keypresses.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
