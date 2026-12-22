@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """create_releases.py - Build and populate the top-level RELEASES/ snapshot.
 
-Populates RELEASES/ under the repository root with a structured, runnable
-snapshot of all latest build artifacts grouped by OS/CPU first, then
-programming language, plus a DOCS/ directory with technical reports and
-documentation:
+Populates RELEASES/ under the repository root with a flat, deduplicated
+snapshot grouped strictly by OS-CPU directory (with supporting runtime
+library subdirectories preserved where needed), plus a DOCS/ directory:
 
   RELEASES/
     MANIFEST.txt
@@ -16,17 +15,14 @@ documentation:
       PLUGIN_VERSIONS.txt
       *.md / LICENSE
       cpm_txt/*.TXT
-    CPM-80/
-      Z80-Assembly/       (SE.COM, plugins, PLUGIN.CFG, GIT.COM, CRC32.COM)
-      C/                  (SEC.COM, GREP.COM, plugins, SECZ80/ toolchain)
+    CPM-80/               (SE.COM, SEC.COM, GIT.COM, GREP.COM, plugins once,
+                           PLUGIN.CFG, *.TXT, SECZ80/ toolchain & libs)
     CPM-86/               (included automatically if SE.CMD is present)
-    CPM-NEXT/
-      Z80-Assembly/       (SE_NEXT.COM, HELPNEXT.OVL, NEXTFS.PRL, 4K/8K PRLs)
-    NEXT/
-      Z80-Assembly/       (SE.NEX, .se, SE, HELPNEXT.OVL)
-    Linux-<ARCH>/         (auto-detected: Linux-x86-64 or Linux-ARM64)
-      C/ C++/ Rust/ Pascal/ Ada/ Algol68/ Go/ CommonLisp/ Perl/ Fortran/
-      Java/ Python/       (each self-contained with its runtime + plugins/*.so)
+    CPM-NEXT/             (SE_NEXT.COM, PLUGIN.CFG, 4K/8K Next plugins)
+    NEXT/                 (SE.NEX, SE, .se, HELPNEXT.OVL)
+    Linux-<ARCH>/         (auto-detected: Linux-x86-64 or Linux-ARM64;
+                           all 12 Linux binaries flat + shared plugins/*.so +
+                           ports/{a68,java,perl,python}/ supporting libs)
 
 By default, refreshing RELEASES/ preserves any sibling Linux-<other-arch>/
 directory so running on both x86-64 and ARM64 hosts accumulates a combined
@@ -85,7 +81,7 @@ SECZ80_CPM_LIBS = [
     "tools/secz80/lib/LIBFLOAT.LIB",
 ]
 
-# Standard compiled Linux ports: (language_dir, binary_name)
+# Standard compiled Linux ports placed flat in Linux-<ARCH>/
 LINUX_COMPILED_PORTS = [
     ("C", "se-linux"),
     ("C++", "se-cpp"),
@@ -131,7 +127,7 @@ NEXT_PLUGIN_CFG = (
 PY_LAUNCHER = (
     "#!/bin/sh\n"
     'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
-    'exec python3 "$DIR/bin/se" "$@"\n'
+    'exec python3 "$DIR/ports/python/bin/se" "$@"\n'
 )
 
 JAVA_LAUNCHER = (
@@ -279,7 +275,7 @@ def copy_linux_plugins(repo_root: str, target_dir: str) -> int:
 
 
 def copy_cpm80_plugins(repo_root: str, target_dir: str) -> int:
-    """Copy RomWBW CP/M-80 .PRL/.OVL plugins and PLUGIN.CFG."""
+    """Copy RomWBW CP/M-80 .PRL/.OVL plugins and PLUGIN.CFG once."""
     plugins_dir = os.path.join(repo_root, "plugins")
     count = 0
     for pat in ("*.PRL", "*.OVL"):
@@ -323,64 +319,64 @@ def make_executable(path: str) -> None:
     os.chmod(path, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def record_bundle(
+    rel_root: str, os_name: str, cpu_name: str, bundle_dir: str,
+    main_bins: list[str]
+) -> dict[str, object]:
+    """Summarize file count and total byte size of a populated OS-CPU dir."""
+    fcount = 0
+    total_b = 0
+    for root, _, files in os.walk(bundle_dir):
+        for fname in files:
+            fcount += 1
+            total_b += os.path.getsize(os.path.join(root, fname))
+    return {
+        "os": os_name,
+        "cpu": cpu_name,
+        "rel_dir": os.path.relpath(bundle_dir, rel_root),
+        "bins": ", ".join(main_bins) if main_bins else "(none)",
+        "files": fcount,
+        "bytes": total_b,
+    }
+
+
 def populate_cpm80(
     repo_root: str, rel_root: str, entries: list[dict[str, object]],
     warnings: list[str]
 ) -> None:
-    """Populate RELEASES/CPM-80/{Z80-Assembly,C}/."""
+    """Populate flat RELEASES/CPM-80/ (deduplicated plugins + SECZ80/)."""
     cpm_root = os.path.join(rel_root, "CPM-80")
     reset_dir(cpm_root)
 
-    # 1. CPM-80/Z80-Assembly
-    z80_dir = os.path.join(cpm_root, "Z80-Assembly")
-    ensure_dir(z80_dir)
-    z80_bins = []
+    bins = []
     for fname, req in (
         ("SE.COM", True),
+        ("SEC.COM", True),
+        ("SEC_CZ80.COM", False),
         ("GIT.COM", False),
+        ("GREP.COM", False),
         ("CRC32.COM", False),
     ):
         if copy_file(os.path.join(repo_root, fname),
-                     os.path.join(z80_dir, fname)):
-            z80_bins.append(fname)
+                     os.path.join(cpm_root, fname)):
+            bins.append(fname)
         elif req:
             warnings.append(f"Missing required binary: {fname}")
-    copy_cpm80_plugins(repo_root, z80_dir)
-    for guide in ("docs/GITGUIDE.TXT", "docs/DBGGUIDE.TXT"):
+
+    copy_cpm80_plugins(repo_root, cpm_root)
+    for guide in ("docs/GITGUIDE.TXT", "docs/DBGGUIDE.TXT", "docs/GREP.TXT"):
         copy_file(
             os.path.join(repo_root, guide),
-            os.path.join(z80_dir, os.path.basename(guide)),
+            os.path.join(cpm_root, os.path.basename(guide)),
         )
-    entries.append(record_bundle(rel_root, "CPM-80", "Z80-Assembly",
-                                 "Z80 / Z180", z80_dir, z80_bins))
 
-    # 2. CPM-80/C
-    c_dir = os.path.join(cpm_root, "C")
-    ensure_dir(c_dir)
-    c_bins = []
-    for fname, req in (
-        ("SEC.COM", True),
-        ("SEC_CZ80.COM", False),
-        ("GREP.COM", False),
-    ):
-        if copy_file(os.path.join(repo_root, fname),
-                     os.path.join(c_dir, fname)):
-            c_bins.append(fname)
-        elif req:
-            warnings.append(f"Missing required binary: {fname}")
-    copy_cpm80_plugins(repo_root, c_dir)
-    copy_file(
-        os.path.join(repo_root, "docs", "GREP.TXT"),
-        os.path.join(c_dir, "GREP.TXT"),
-    )
-
-    # Optional SECZ80 native C toolchain under CPM-80/C/SECZ80/
+    # Supporting SECZ80 native C toolchain & libraries under CPM-80/SECZ80/
     secz_bins = [
         b for b in SECZ80_CPM_BINS
         if os.path.isfile(os.path.join(repo_root, b))
     ]
     if secz_bins:
-        secz_dir = os.path.join(c_dir, "SECZ80")
+        secz_dir = os.path.join(cpm_root, "SECZ80")
         ensure_dir(secz_dir)
         for b in secz_bins:
             copy_file(os.path.join(repo_root, b), os.path.join(secz_dir, b))
@@ -398,16 +394,16 @@ def populate_cpm80(
             os.path.join(repo_root, "docs", "SEZGUIDE.TXT"),
             os.path.join(secz_dir, "SEZGUIDE.TXT"),
         )
-        c_bins.append(f"SECZ80/ ({len(secz_bins)} tools)")
+        bins.append(f"SECZ80/ ({len(secz_bins)} tools)")
 
-    entries.append(record_bundle(rel_root, "CPM-80", "C",
-                                 "Z80 / Z180", c_dir, c_bins))
+    entries.append(record_bundle(rel_root, "CPM-80", "Z80 / Z180",
+                                 cpm_root, bins))
 
 
 def populate_cpm86(
     repo_root: str, rel_root: str, entries: list[dict[str, object]]
 ) -> None:
-    """Populate RELEASES/CPM-86/ if CP/M-86 build artifacts are present."""
+    """Populate flat RELEASES/CPM-86/ if CP/M-86 build artifacts exist."""
     candidates = [
         os.path.join(repo_root, "SE.CMD"),
         os.path.join(repo_root, "ports", "cpm86", "SE.CMD"),
@@ -419,94 +415,82 @@ def populate_cpm86(
             shutil.rmtree(cpm86_root)
         return
     reset_dir(cpm86_root)
-    asm_dir = os.path.join(cpm86_root, "8086-Assembly")
-    ensure_dir(asm_dir)
-    copy_file(found[0], os.path.join(asm_dir, "SE.CMD"))
-    entries.append(record_bundle(rel_root, "CPM-86", "8086-Assembly",
-                                 "8086 / 8088", asm_dir, ["SE.CMD"]))
+    copy_file(found[0], os.path.join(cpm86_root, "SE.CMD"))
+    entries.append(record_bundle(rel_root, "CPM-86", "8086 / 8088",
+                                 cpm86_root, ["SE.CMD"]))
 
 
 def populate_cpm_next(
     repo_root: str, rel_root: str, entries: list[dict[str, object]],
     warnings: list[str]
 ) -> None:
-    """Populate RELEASES/CPM-NEXT/Z80-Assembly/."""
+    """Populate flat RELEASES/CPM-NEXT/."""
     ncpm_root = os.path.join(rel_root, "CPM-NEXT")
     reset_dir(ncpm_root)
-    z80_dir = os.path.join(ncpm_root, "Z80-Assembly")
-    ensure_dir(z80_dir)
     bins = []
     if copy_file(os.path.join(repo_root, "SE_NEXT.COM"),
-                 os.path.join(z80_dir, "SE_NEXT.COM")):
+                 os.path.join(ncpm_root, "SE_NEXT.COM")):
         bins.append("SE_NEXT.COM")
     else:
         warnings.append("Missing required binary: SE_NEXT.COM")
     plugins_dir = os.path.join(repo_root, "plugins")
     for pname in NEXT_CPM_PLUGINS:
         copy_file(os.path.join(plugins_dir, pname),
-                  os.path.join(z80_dir, pname))
-    with open(os.path.join(z80_dir, "PLUGIN.CFG"), "wb") as fp:
+                  os.path.join(ncpm_root, pname))
+    with open(os.path.join(ncpm_root, "PLUGIN.CFG"), "wb") as fp:
         fp.write(NEXT_PLUGIN_CFG.encode("ascii"))
-    entries.append(record_bundle(rel_root, "CPM-NEXT", "Z80-Assembly",
-                                 "Z80N (Next)", z80_dir, bins))
+    entries.append(record_bundle(rel_root, "CPM-NEXT", "Z80N (Next)",
+                                 ncpm_root, bins))
 
 
 def populate_next_native(
     repo_root: str, rel_root: str, entries: list[dict[str, object]],
     warnings: list[str]
 ) -> None:
-    """Populate RELEASES/NEXT/Z80-Assembly/ (NextZXOS standalone)."""
+    """Populate flat RELEASES/NEXT/ (NextZXOS standalone)."""
     next_root = os.path.join(rel_root, "NEXT")
     reset_dir(next_root)
-    z80_dir = os.path.join(next_root, "Z80-Assembly")
-    ensure_dir(z80_dir)
     bins = []
     for fname, req in (("SE.NEX", True), (".se", True), ("SE", False)):
         if copy_file(os.path.join(repo_root, fname),
-                     os.path.join(z80_dir, fname)):
+                     os.path.join(next_root, fname)):
             bins.append(fname)
         elif req:
             warnings.append(f"Missing required binary: {fname}")
     copy_file(
         os.path.join(repo_root, "plugins", "HELPNEXT.OVL"),
-        os.path.join(z80_dir, "HELPNEXT.OVL"),
+        os.path.join(next_root, "HELPNEXT.OVL"),
     )
-    entries.append(record_bundle(rel_root, "NEXT", "Z80-Assembly",
-                                 "Z80N (Next)", z80_dir, bins))
+    entries.append(record_bundle(rel_root, "NEXT", "Z80N (Next)",
+                                 next_root, bins))
 
 
 def populate_linux(
     repo_root: str, rel_root: str, arch_label: str,
     entries: list[dict[str, object]], warnings: list[str]
 ) -> None:
-    """Populate RELEASES/Linux-<ARCH>/<Language>/ for all Linux ports."""
+    """Populate flat RELEASES/Linux-<ARCH>/ with shared plugins/ & ports/."""
     linux_root = os.path.join(rel_root, arch_label)
     reset_dir(linux_root)
     cpu_desc = arch_label.replace("Linux-", "")
+    bins: list[str] = []
 
-    # 1. Standard compiled native binaries
+    # 1. Standard compiled native binaries (flat in Linux-<ARCH>/)
     for lang, binary in LINUX_COMPILED_PORTS:
         src = os.path.join(repo_root, binary)
-        if not os.path.isfile(src):
+        if copy_file(src, os.path.join(linux_root, binary)):
+            bins.append(binary)
+        else:
             warnings.append(f"Missing Linux binary ({lang}): {binary}")
-            continue
-        ldir = os.path.join(linux_root, lang)
-        ensure_dir(ldir)
-        copy_file(src, os.path.join(ldir, binary))
-        copy_linux_plugins(repo_root, ldir)
-        entries.append(record_bundle(rel_root, arch_label, lang,
-                                     cpu_desc, ldir, [binary]))
 
-    # 2. Algol 68 (launcher + bridge .so + all .a68 sources/.so + plugins)
+    # 2. Algol 68 launcher + supporting runtime under ports/a68/
     a68_bin = os.path.join(repo_root, "se-a68")
-    if os.path.isfile(a68_bin):
-        ldir = os.path.join(linux_root, "Algol68")
-        ensure_dir(ldir)
-        copy_file(a68_bin, os.path.join(ldir, "se-a68"))
+    if copy_file(a68_bin, os.path.join(linux_root, "se-a68")):
+        bins.append("se-a68")
         copy_file(
             os.path.join(repo_root, "ports", "a68", "build",
                          "se_plugin_bridge.so"),
-            os.path.join(ldir, "ports", "a68", "build",
+            os.path.join(linux_root, "ports", "a68", "build",
                          "se_plugin_bridge.so"),
         )
         a68_src_dir = os.path.join(repo_root, "ports", "a68", "src")
@@ -514,95 +498,66 @@ def populate_linux(
             for fpath in sorted(glob.glob(os.path.join(a68_src_dir, pat))):
                 copy_file(
                     fpath,
-                    os.path.join(ldir, "ports", "a68", "src",
+                    os.path.join(linux_root, "ports", "a68", "src",
                                  os.path.basename(fpath)),
                 )
-        copy_linux_plugins(repo_root, ldir)
-        entries.append(record_bundle(rel_root, arch_label, "Algol68",
-                                     cpu_desc, ldir, ["se-a68"]))
     else:
         warnings.append("Missing Linux binary (Algol68): se-a68")
 
-    # 3. Perl (launcher + ports/perl/lib/SE/*.pm + bridge .so + plugins)
+    # 3. Perl launcher + supporting runtime under ports/perl/lib/
     pl_bin = os.path.join(repo_root, "se-pl")
-    if os.path.isfile(pl_bin):
-        ldir = os.path.join(linux_root, "Perl")
-        ensure_dir(ldir)
-        copy_file(pl_bin, os.path.join(ldir, "se-pl"))
+    if copy_file(pl_bin, os.path.join(linux_root, "se-pl")):
+        bins.append("se-pl")
         copy_tree_clean(
             os.path.join(repo_root, "ports", "perl", "lib"),
-            os.path.join(ldir, "ports", "perl", "lib"),
+            os.path.join(linux_root, "ports", "perl", "lib"),
         )
-        copy_linux_plugins(repo_root, ldir)
-        entries.append(record_bundle(rel_root, arch_label, "Perl",
-                                     cpu_desc, ldir, ["se-pl"]))
     else:
         warnings.append("Missing Linux binary (Perl): se-pl")
 
-    # 4. Java (launcher + ports/java/build classes & JNI .so + plugins)
+    # 4. Java launcher + supporting classes & JNI under ports/java/build/
     java_bld = os.path.join(repo_root, "ports", "java", "build")
     if os.path.isdir(java_bld) and os.path.isfile(
         os.path.join(java_bld, "se", "Main.class")
     ):
-        ldir = os.path.join(linux_root, "Java")
-        ensure_dir(ldir)
-        jlaunch = os.path.join(ldir, "se-java")
+        jlaunch = os.path.join(linux_root, "se-java")
         with open(jlaunch, "w", encoding="utf-8") as fp:
             fp.write(JAVA_LAUNCHER)
         make_executable(jlaunch)
-        copy_tree_clean(java_bld, os.path.join(ldir, "ports", "java", "build"))
-        copy_linux_plugins(repo_root, ldir)
-        entries.append(record_bundle(rel_root, arch_label, "Java",
-                                     cpu_desc, ldir, ["se-java"]))
+        copy_tree_clean(
+            java_bld, os.path.join(linux_root, "ports", "java", "build")
+        )
+        bins.append("se-java")
     else:
         warnings.append("Missing Linux binary (Java): ports/java/build")
 
-    # 5. Python (self-contained launcher + bin/se + se/ + plugins/)
+    # 5. Python launcher + supporting package under ports/python/
     py_pkg = os.path.join(repo_root, "ports", "python", "se")
     if os.path.isdir(py_pkg):
-        ldir = os.path.join(linux_root, "Python")
-        ensure_dir(ldir)
+        py_dst = os.path.join(linux_root, "ports", "python")
         copy_file(
             os.path.join(repo_root, "ports", "python", "bin", "se"),
-            os.path.join(ldir, "bin", "se"),
+            os.path.join(py_dst, "bin", "se"),
         )
-        make_executable(os.path.join(ldir, "bin", "se"))
-        launcher_path = os.path.join(ldir, "se-py")
+        make_executable(os.path.join(py_dst, "bin", "se"))
+        copy_tree_clean(py_pkg, os.path.join(py_dst, "se"))
+        copy_tree_clean(
+            os.path.join(repo_root, "ports", "python", "plugins"),
+            os.path.join(py_dst, "plugins"),
+        )
+        launcher_path = os.path.join(linux_root, "se-py")
         with open(launcher_path, "w", encoding="utf-8") as fp:
             fp.write(PY_LAUNCHER)
         make_executable(launcher_path)
-        copy_tree_clean(py_pkg, os.path.join(ldir, "se"))
-        copy_tree_clean(
-            os.path.join(repo_root, "ports", "python", "plugins"),
-            os.path.join(ldir, "plugins"),
-        )
-        copy_linux_plugins(repo_root, ldir)
-        entries.append(record_bundle(rel_root, arch_label, "Python",
-                                     cpu_desc, ldir, ["se-py", "bin/se"]))
+        bins.append("se-py")
     else:
         warnings.append("Missing Python package: ports/python/se")
 
+    # 6. Shared Linux dynamic .so plugins (single deduplicated plugins/ dir)
+    copy_linux_plugins(repo_root, linux_root)
 
-def record_bundle(
-    rel_root: str, os_name: str, lang_name: str, cpu_name: str,
-    bundle_dir: str, main_bins: list[str]
-) -> dict[str, object]:
-    """Summarize file count and total byte size of a populated bundle dir."""
-    fcount = 0
-    total_b = 0
-    for root, _, files in os.walk(bundle_dir):
-        for fname in files:
-            fcount += 1
-            total_b += os.path.getsize(os.path.join(root, fname))
-    return {
-        "os": os_name,
-        "language": lang_name,
-        "cpu": cpu_name,
-        "rel_dir": os.path.relpath(bundle_dir, rel_root),
-        "bins": ", ".join(main_bins) if main_bins else "(none)",
-        "files": fcount,
-        "bytes": total_b,
-    }
+    entries.append(record_bundle(rel_root, arch_label, cpu_desc,
+                                 linux_root, bins))
 
 
 def read_se_version(repo_root: str) -> str:
@@ -629,18 +584,15 @@ def populate_docs(
     docs_dir = os.path.join(rel_root, "DOCS")
     reset_dir(docs_dir)
 
-    # Copy curated technical markdown documentation
     for rel_path in RELEASE_DOC_FILES:
         src = os.path.join(repo_root, rel_path)
         copy_file(src, os.path.join(docs_dir, os.path.basename(rel_path)))
 
-    # Copy native CP/M CRLF 8.3 text guides into DOCS/cpm_txt/
     cpm_txt_dir = os.path.join(docs_dir, "cpm_txt")
     ensure_dir(cpm_txt_dir)
     for txt in sorted(glob.glob(os.path.join(repo_root, "docs", "*.TXT"))):
         copy_file(txt, os.path.join(cpm_txt_dir, os.path.basename(txt)))
 
-    # Generate live technical verification reports
     reports = [
         (
             "TPA_REPORT.txt",
@@ -662,7 +614,6 @@ def populate_docs(
         with open(os.path.join(docs_dir, fname), "w", encoding="utf-8") as fp:
             fp.write(out)
 
-    # Generate DOCS/RELEASE_NOTES.md
     se_ver = read_se_version(repo_root)
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
@@ -678,16 +629,16 @@ def populate_docs(
         f"- **Build Host Architecture**: `{arch_label}` "
         f"(`{platform.machine()}`)",
         "",
-        "## Included OS / Language / CPU Bundles",
+        "## Included OS / CPU Directories",
         "",
-        "| OS / Platform | Language | CPU | Files | Size | Primary Binaries |",
-        "| :--- | :--- | :--- | ---: | ---: | :--- |",
+        "| OS / Platform | CPU | Files | Size | Primary Binaries |",
+        "| :--- | :--- | ---: | ---: | :--- |",
     ]
     for e in entries:
         kb = e["bytes"] / 1024.0
         sz_s = f"{kb:,.1f} KB" if kb < 1024 else f"{kb / 1024.0:,.2f} MB"
         lines.append(
-            f"| `{e['os']}` | `{e['language']}` | `{e['cpu']}` | "
+            f"| `{e['os']}` | `{e['cpu']}` | "
             f"{e['files']} | {sz_s} | `{e['bins']}` |"
         )
     lines.extend([
@@ -702,17 +653,18 @@ def populate_docs(
         "- `SHA256SUMS` — SHA-256 checksums for every file in `RELEASES/`",
         "",
         "## Platform Notes",
-        "- **CPM-80**: Runs on RomWBW RC2014 / SC131 / standard 64K CP/M "
-        "2.2 and CP/M 3.0 systems. `Z80-Assembly/` holds `SE.COM` + plugins "
-        "+ `GIT.COM`; `C/` holds `SEC.COM` + `GREP.COM` + plugins + the "
-        "native `SECZ80/` C toolchain.",
-        "- **CPM-NEXT**: Runs under NextCPM (CP/M 3.0) on ZX Spectrum Next "
-        "with `SE_NEXT.COM`, `HELPNEXT.OVL`, `NEXTFS.PRL`, `PLUGIN.PRL`, "
-        "and 4K/8K Slot-3-compatible plugins.",
-        "- **NEXT**: Runs natively under NextZXOS (`SE.NEX` or dot command "
-        "`.se` / `SE` plus `HELPNEXT.OVL`).",
-        f"- **{arch_label}**: Each language directory is self-contained with "
-        "its binary/launcher, runtime modules/bridges, and `plugins/*.so`.",
+        "- **CPM-80**: Flat directory for RomWBW RC2014 / SC131 / 64K CP/M "
+        "2.2 and CP/M 3.0 containing `SE.COM`, `SEC.COM`, `SEC_CZ80.COM`, "
+        "`GIT.COM`, `GREP.COM`, deduplicated `.PRL`/`.OVL` plugins, "
+        "`PLUGIN.CFG`, CP/M guides, and the `SECZ80/` native C toolchain.",
+        "- **CPM-NEXT**: Flat directory for NextCPM (CP/M 3.0) on ZX "
+        "Spectrum Next with `SE_NEXT.COM`, `PLUGIN.CFG`, and 4K/8K "
+        "Slot-3-compatible plugins.",
+        "- **NEXT**: Flat directory for NextZXOS standalone (`SE.NEX`, "
+        "`SE`, `.se`, and `HELPNEXT.OVL`).",
+        f"- **{arch_label}**: Flat directory with all 12 Linux executables "
+        "and launchers, one shared `plugins/*.so` directory, and supporting "
+        "runtime libraries under `ports/{a68,java,perl,python}/`.",
         "- **CPM-86**: Included automatically when `SE.CMD` is present.",
         "",
     ])
@@ -736,7 +688,6 @@ def write_manifest_and_checksums(
     manifest_path = os.path.join(rel_root, "MANIFEST.txt")
     sums_path = os.path.join(rel_root, "SHA256SUMS")
 
-    # Collect all files excluding MANIFEST.txt and SHA256SUMS first
     all_files = []
     for root, dirs, files in os.walk(rel_root):
         dirs.sort()
@@ -764,14 +715,14 @@ def write_manifest_and_checksums(
         f"  Total Size : {total_bytes:,d} bytes "
         f"({total_bytes / (1024 * 1024):.2f} MB)",
         "-" * 78,
-        f"  {'Directory':<32} {'CPU':<12} {'Files':>6} {'Size':>12}",
+        f"  {'Directory':<24} {'CPU':<14} {'Files':>6} {'Size':>14}",
         "-" * 78,
     ]
     for e in entries:
         kb = e["bytes"] / 1024.0
         sz_s = f"{kb:,.1f} KB" if kb < 1024 else f"{kb / 1024.0:,.2f} MB"
         m_lines.append(
-            f"  {e['rel_dir']:<32} {e['cpu']:<12} {e['files']:>6} {sz_s:>12}"
+            f"  {e['rel_dir']:<24} {e['cpu']:<14} {e['files']:>6} {sz_s:>14}"
         )
     m_lines.append("=" * 78)
     m_lines.append("")
@@ -784,7 +735,6 @@ def write_manifest_and_checksums(
     with open(manifest_path, "w", encoding="utf-8") as fp:
         fp.write("\n".join(m_lines))
 
-    # Write SHA256SUMS covering every file including MANIFEST.txt
     sum_files = sorted(all_files + [("MANIFEST.txt", manifest_path)])
     with open(sums_path, "w", encoding="utf-8") as fp:
         for rel, full in sum_files:
@@ -796,7 +746,7 @@ def write_manifest_and_checksums(
 def verify_releases(
     rel_root: str, entries: list[dict[str, object]]
 ) -> bool:
-    """Verify SHA256SUMS integrity and non-empty release bundles."""
+    """Verify SHA256SUMS integrity and non-empty OS-CPU release dirs."""
     sums_path = os.path.join(rel_root, "SHA256SUMS")
     if not os.path.isfile(sums_path):
         print("[-] Verification failed: SHA256SUMS missing.", flush=True)
@@ -827,7 +777,7 @@ def verify_releases(
             return False
 
     print(f"[+] Verification PASSED: {checked} file checksums and "
-          f"{len(entries)} bundles verified.", flush=True)
+          f"{len(entries)} OS-CPU directories verified.", flush=True)
     return True
 
 
@@ -856,7 +806,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Create and populate top-level RELEASES/ directory with latest "
-            "build artifacts grouped by OS/CPU and programming language."
+            "build artifacts grouped by OS-CPU with deduplicated plugins."
         )
     )
     parser.add_argument(
@@ -924,16 +874,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  RELEASES Snapshot Complete ({ginfo['branch']} @ {ginfo['sha']})",
           flush=True)
     print("=" * 80, flush=True)
-    print(f"  {'Bundle Path':<32} {'CPU':<12} {'Files':>6} {'Size':>12}",
+    print(f"  {'OS-CPU Directory':<24} {'CPU':<14} {'Files':>6} {'Size':>14}",
           flush=True)
     print("-" * 80, flush=True)
     for e in entries:
         kb = e["bytes"] / 1024.0
         sz_s = f"{kb:,.1f} KB" if kb < 1024 else f"{kb / 1024.0:,.2f} MB"
-        print(f"  {e['rel_dir']:<32} {e['cpu']:<12} {e['files']:>6} {sz_s:>12}",
+        print(f"  {e['rel_dir']:<24} {e['cpu']:<14} {e['files']:>6} {sz_s:>14}",
               flush=True)
     print("-" * 80, flush=True)
-    print(f"  Total: {len(entries)} bundles, {file_cnt} checksummed files, "
+    print(f"  Total: {len(entries)} OS-CPU dirs, {file_cnt} checksummed files, "
           f"{total_b / (1024 * 1024):.2f} MB (+ DOCS/)", flush=True)
     print("=" * 80, flush=True)
 
