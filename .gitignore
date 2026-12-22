@@ -81,6 +81,7 @@ __pycache__/
 
 # Distribution and release packages
 dist/
+RELEASES/
 
 # Test output sessions (except sample)
 tests/monkey_session*.json
