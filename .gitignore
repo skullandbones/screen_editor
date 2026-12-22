@@ -10,7 +10,6 @@
 *.tmp
 *.bak
 *.COM
-!SE.COM
 *.bin
 *.BIN
 *.NEX
