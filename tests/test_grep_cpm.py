@@ -183,7 +183,14 @@ def populate_fat16_u2(img_file: str) -> None:
 
 
 def wait_con(bridge: MuxBridge, marker: bytes, timeout: float = 20.0) -> bytes:
-    raw = bridge.read_console_until(marker, timeout=timeout)
+    deadline = time.time() + timeout
+    raw = b""
+    while time.time() < deadline:
+        rem = max(0.05, deadline - time.time())
+        raw += bridge.read_console_until(marker, timeout=rem)
+        clean = ANSI_RE.sub(b"", raw)
+        if marker in clean:
+            return clean
     return ANSI_RE.sub(b"", raw)
 
 
@@ -251,11 +258,11 @@ def main() -> int:
         os.chmod(tmp_img, 0o644)
         populate_fat16_u2(tmp_img)
 
-        # Assemble SERBRG.COM at 0xCB00 (above GREP BSS 0xCACD, below SP)
+        # Assemble SERBRG.COM at 0xCC00 (above GREP BSS, below SP 0xD000)
         ser_asm = os.path.join(tmpdir, "serbrg.asm")
         ser_com = os.path.join(tmpdir, "SERBRG.COM")
         with open(ser_asm, "w", encoding="ascii") as fp:
-            fp.write(build_serbrg_asm(base_addr=0xCB00, launch_se=False))
+            fp.write(build_serbrg_asm(base_addr=0xCC00, launch_se=False))
         r_asm = subprocess.run(
             [z80asm_bin, "-b", f"-o={ser_com}", ser_asm],
             capture_output=True, text=True,
@@ -384,7 +391,7 @@ def main() -> int:
                       f"Buffer: {repr(out_t[-300:])}", flush=True)
                 return 1
             out_c, ok_c = run_cpm(
-                bridge, "GREP -C ALPHA ALPHA.TXT", b"2"
+                bridge, "GREP -C ALPHA ALPHA.TXT", b"2\r\n"
             )
             if not ok_c:
                 print(f"[-] Step 4: -C count failed. "
@@ -397,12 +404,23 @@ def main() -> int:
                 print(f"[-] Step 4: -L files-only failed. "
                       f"Buffer: {repr(out_l[-300:])}", flush=True)
                 return 1
-            out_b, ok_b = run_cpm(
-                bridge, "GREP BINARY_SECRET BIN.DAT", b"C>"
-            )
-            if not ok_b or b"BINARY_SECRET_HIT" in out_b:
+            # Verify cursor-hidden busy spinner and clean restore on zero match
+            drain_con(bridge)
+            bridge.write_console(b"GREP BINARY_SECRET BIN.DAT\r", delay=0.008)
+            raw_b = bridge.read_console_until(b"C>", timeout=20.0)
+            drain_con(bridge)
+            out_b = ANSI_RE.sub(b"", raw_b)
+            if b"C>" not in out_b or b"BINARY_SECRET_HIT" in out_b:
                 print(f"[-] Step 4: Binary auto-skip failed. "
                       f"Buffer: {repr(out_b[-300:])}", flush=True)
+                return 1
+            if (b"\x1b[?25l" not in raw_b
+                    or b"\r|" not in raw_b
+                    or b"\r/" not in raw_b
+                    or b"\r \r\x1b[?25h" not in raw_b
+                    or raw_b.count(b"\x1b[?25l") != raw_b.count(b"\x1b[?25h")):
+                print(f"[-] Step 4: Busy spinner hide/show sequence invalid. "
+                      f"Buffer: {repr(raw_b[-300:])}", flush=True)
                 return 1
             out_ba, ok_ba = run_cpm(
                 bridge, "GREP -A BINARY_SECRET BIN.DAT", b"BINARY_SECRET_HIT"

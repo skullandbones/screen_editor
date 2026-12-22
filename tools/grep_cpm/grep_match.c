@@ -258,6 +258,7 @@ u8 grep_stream_done(void)
 
 void grep_stream_begin(GrepOpts *o, const char *label)
 {
+    con_spin_tick();
     str_copy(s_label, label, GREP_PATH_MAX);
     s_llen = 0;
     s_lnum = 0;
@@ -338,6 +339,7 @@ void grep_stream_feed(GrepOpts *o, const u8 *buf, u16 len)
         s_skip_file = 1;
         return;
     }
+    con_spin_tick_div();
     for (i = 0; i < len; i++) {
         ch = buf[i];
         if (!o->text_all && s_probed < 256) {
