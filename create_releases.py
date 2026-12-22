@@ -14,7 +14,7 @@ library subdirectories preserved where needed), plus a DOCS/ directory:
       PLUGIN_ABI_REPORT.txt
       PLUGIN_VERSIONS.txt
       *.md / LICENSE
-      cpm_txt/*.TXT
+      CPMTXT/*.TXT
     CPM-80/               (SE.COM, SEC.COM, GIT.COM, GREP.COM, plugins once,
                            PLUGIN.CFG, *.TXT, SECZ80/ toolchain & libs)
     CPM-86/               (included automatically if SE.CMD is present)
@@ -263,7 +263,7 @@ def copy_tree_clean(src: str, dst: str) -> int:
 
 
 def copy_linux_plugins(repo_root: str, target_dir: str) -> int:
-    """Copy all built Linux .so dynamic plugins into target_dir/plugins/."""
+    """Copy built Linux .so dynamic plugins and PLUGIN.CFG into plugins/."""
     so_files = sorted(glob.glob(os.path.join(repo_root, "plugins", "*.so")))
     if not so_files:
         return 0
@@ -271,7 +271,13 @@ def copy_linux_plugins(repo_root: str, target_dir: str) -> int:
     ensure_dir(plug_dir)
     for src in so_files:
         shutil.copy2(src, os.path.join(plug_dir, os.path.basename(src)))
-    return len(so_files)
+    count = len(so_files)
+    if copy_file(
+        os.path.join(repo_root, "plugins", "PLUGIN.CFG"),
+        os.path.join(plug_dir, "PLUGIN.CFG"),
+    ):
+        count += 1
+    return count
 
 
 def copy_cpm80_plugins(repo_root: str, target_dir: str) -> int:
@@ -588,7 +594,7 @@ def populate_docs(
         src = os.path.join(repo_root, rel_path)
         copy_file(src, os.path.join(docs_dir, os.path.basename(rel_path)))
 
-    cpm_txt_dir = os.path.join(docs_dir, "cpm_txt")
+    cpm_txt_dir = os.path.join(docs_dir, "CPMTXT")
     ensure_dir(cpm_txt_dir)
     for txt in sorted(glob.glob(os.path.join(repo_root, "docs", "*.TXT"))):
         copy_file(txt, os.path.join(cpm_txt_dir, os.path.basename(txt)))
