@@ -302,6 +302,7 @@ class _TermSession:
     rx_buf: bytearray = field(default_factory=bytearray)
     rx_lock: threading.Lock = field(default_factory=threading.Lock)
     rx_ready: threading.Event = field(default_factory=threading.Event)
+    rx_space: threading.Event = field(default_factory=threading.Event)
     reader_stop: threading.Event = field(default_factory=threading.Event)
     reader_thread: Optional[threading.Thread] = None
     eof: bool = False
@@ -357,6 +358,7 @@ class _TermSession:
         self.eof = False
         self.rx_buf.clear()
         self.rx_ready.clear()
+        self.rx_space.set()
         self.reader_stop.clear()
         self.reader_thread = threading.Thread(
             target=self._reader_loop,
@@ -368,6 +370,15 @@ class _TermSession:
 
     def _reader_loop(self) -> None:
         while not self.reader_stop.is_set() and self.master_fd is not None:
+            with self.rx_lock:
+                space = MAX_RING_BYTES - len(self.rx_buf)
+                if space <= 0:
+                    self.rx_space.clear()
+            if space <= 0:
+                # Apply real kernel PTY backpressure instead of dropping tail
+                # output (and shell prompts) during large builds like make all.
+                self.rx_space.wait(timeout=0.1)
+                continue
             fd = self.master_fd
             try:
                 r, _, _ = select.select([fd], [], [], 0.1)
@@ -382,7 +393,7 @@ class _TermSession:
                     break
                 continue
             try:
-                chunk = os.read(fd, 1024)
+                chunk = os.read(fd, min(1024, space))
             except BlockingIOError:
                 continue
             except OSError:
@@ -394,9 +405,7 @@ class _TermSession:
                 self.rx_ready.set()
                 break
             with self.rx_lock:
-                space = MAX_RING_BYTES - len(self.rx_buf)
-                if space > 0:
-                    self.rx_buf.extend(chunk[:space])
+                self.rx_buf.extend(chunk)
             self.rx_ready.set()
 
     def write_input(self, data: bytes) -> None:
@@ -435,6 +444,8 @@ class _TermSession:
             chunk = bytes(self.rx_buf[:max_len])
             del self.rx_buf[:len(chunk)]
             more = len(self.rx_buf) > 0
+            if chunk:
+                self.rx_space.set()
         return chunk, more
 
     def read_chunk_rle(
@@ -479,10 +490,14 @@ class _TermSession:
             raw_lim = min(n, max_len)
             if pos > raw_lim or (pos == n and len(out) < n):
                 del self.rx_buf[:pos]
+                if pos > 0:
+                    self.rx_space.set()
                 return bytes(out), len(self.rx_buf) > 0, True
 
             chunk = bytes(self.rx_buf[:raw_lim])
             del self.rx_buf[:raw_lim]
+            if raw_lim > 0:
+                self.rx_space.set()
             return chunk, len(self.rx_buf) > 0, False
 
     def resize(self, cols: int, rows: int) -> None:
@@ -496,6 +511,7 @@ class _TermSession:
 
     def close_pty(self) -> None:
         self.reader_stop.set()
+        self.rx_space.set()
         if self.proc is not None:
             if self.proc.poll() is None:
                 try:

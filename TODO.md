@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (186 Bugs Resolved;
+- **Status**: Active / 0 Open (187 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.184 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.185 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3933,6 +3933,31 @@ have been resolved and archived.
         (`TSP_START_IO`), alt-screen exit (`TOB_Q_CHK`), and `STR_VT_RESET`.
       - Updated `tests/test_term_plugin_emu.py` Steps 5 and 6 to assert
         `\x1b[?7h` on PTY entry, alt-screen exit, and clean return to `SE.COM`.
+
+  - [x] **Bug 2.1.185: `CP/NET-TERM` Host PTY Reader Silently Drops Tail Output
+    and Fresh Shell Prompt When Build Output Exceeds 32KB `MAX_RING_BYTES`
+    [FIXED]**:
+    - *Hardware / Platform*: SC131 / RC2014 CP/M (`TERM.PRL`) with Linux host
+      bridge (`tests/hil/cpnet_term.py`).
+    - *Reference*: `_TermSession._reader_loop` (`tests/hil/cpnet_term.py`).
+    - *Symptom*: Running `make all` inside `TERM.PRL` stalls mid-line around
+      ~50 KB of received output (`SEZAS: OK -> ...`) and never displays the
+      final build output or fresh shell prompt even though `make all` has
+      completed on the Linux host.
+    - *Root Cause*: `_reader_loop()` unconditionally called `os.read(fd, 1024)`
+      even when `len(self.rx_buf) == MAX_RING_BYTES` (32,768 B) and discarded
+      `chunk[space:]`, throwing away the tail of `make all` and the subsequent
+      bash prompt whenever the host produced >32 KB faster than 115200-baud
+      serial could drain it.
+    - *Resolution*:
+      - Added `rx_space` backpressure event to `_TermSession` in
+        `tests/hil/cpnet_term.py`: `_reader_loop()` pauses reading from
+        `master_fd` when `space <= 0` and reads at most `min(1024, space)`
+        bytes, applying standard POSIX kernel PTY flow control with zero
+        dropped bytes. Wakes immediately on `read_chunk`, `read_chunk_rle`,
+        and `close_pty`.
+      - Added Step 7 in `tests/test_cpnet_term_proto.py` verifying >64 KB
+        lossless PTY output delivery with zero dropped tail or prompt.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

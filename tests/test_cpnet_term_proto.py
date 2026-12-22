@@ -482,6 +482,51 @@ def run_tests() -> bool:
         print(f"[+] Step 6: Lossless RLE ({len(vi_raw)}B -> {pkts} pkt), "
               "224B RX, and Fast Plain I/O auth gate verified.", flush=True)
 
+        print("[*] Step 7: Verifying lossless PTY backpressure (>64KB burst "
+              "exceeding 32KB ring buffer)...", flush=True)
+        sess_bp = _TermSession(
+            sid=0x34, session_id=8, nonce=b"\x00" * 16,
+            authenticated=True, username="demouser",
+            rle_enabled=True, max_rx_chunk=MAX_RX_HBIOS,
+        )
+        if not sess_bp.start_pty(
+            80, 24, "xterm",
+            shell_cmd=["/bin/bash", "--noprofile", "--norc"],
+            cwd=tmpdir,
+        ):
+            print("[-] Step 7: Failed to start PTY for backpressure test.",
+                  flush=True)
+            return False
+        try:
+            cmd_bp = (
+                b"seq -f 'LINE_%05.0f_PAYLOAD_0123456789ABCDEF' 1 1800;"
+                b" echo BACKPRESSURE_''PROMPT_OK\n"
+            )
+            sess_bp.write_input(cmd_bp)
+            # Let producer fill 32KB rx_buf and block on kernel PTY write()
+            time.sleep(0.4)
+            got_bp = bytearray()
+            dl_bp = time.monotonic() + 10.0
+            while time.monotonic() < dl_bp:
+                chunk, more = sess_bp.read_chunk(MAX_RX_HBIOS)
+                if chunk:
+                    got_bp.extend(chunk)
+                    if b"BACKPRESSURE_PROMPT_OK" in got_bp:
+                        break
+                elif not more:
+                    time.sleep(0.01)
+            if (b"LINE_00001_PAYLOAD_0123456789ABCDEF" not in got_bp
+                    or b"LINE_01800_PAYLOAD_0123456789ABCDEF" not in got_bp
+                    or b"BACKPRESSURE_PROMPT_OK" not in got_bp):
+                print(f"[-] Step 7: PTY backpressure dropped output! "
+                      f"rx={len(got_bp)}B tail={repr(bytes(got_bp[-250:]))}",
+                      flush=True)
+                return False
+        finally:
+            sess_bp.close_pty()
+        print(f"[+] Step 7: Lossless PTY backpressure verified "
+              f"({len(got_bp)}B delivered, zero dropped tail).", flush=True)
+
         elapsed = time.monotonic() - t0
         print(f"[+] All CP/NET-TERM Protocol tests PASSED in {elapsed:.2f}s!",
               flush=True)
