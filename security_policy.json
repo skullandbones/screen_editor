@@ -19,7 +19,7 @@
   "tests/hil/cpnet_term.py": {
    "rules": ["PYSEC-007"],
    "reason": "Invokes system libpam.so via ctypes for mandatory login auth.",
-   "sha256": "e995b9e3037bc4a5e70bf0992b96207cc66c9ede1882ac478895003ac0b289f5"
+   "sha256": "bf4a70e6a4ba6b0ffae9260295ece4d556c888a46576425d926815f20c4d6cb7"
   },
   "tests/hil/serial_driver.py": {
    "rules": ["PYSEC-004"],

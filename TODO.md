@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (188 Bugs Resolved;
+- **Status**: Active / 0 Open (189 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.186 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.187 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3981,6 +3981,34 @@ have been resolved and archived.
       - Updated `tests/test_term_plugin_emu.py` (`TERMSIM.ASM`) to simulate a
         frozen `SYSGET_TIMER` (`HL=0, DE=0, A=0`) across an empty idle poll
         (`RIO_IDLE_WAIT`), verifying automatic recovery with zero keypresses.
+
+  - [x] **Bug 2.1.187: `CP/NET-TERM` Fails to Flush Stale 32KB `rx_buf` Backlog
+    on `Ctrl+C` (`SIGINT`) During `cat` Streaming Output [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 / SC131 CP/M (`TERM.PRL`) with
+      Linux host bridge (`tests/hil/cpnet_term.py`).
+    - *Reference*: `_TermSession.start_pty`, `_TermSession._reader_loop`,
+      `_TermSession.write_input` (`tests/hil/cpnet_term.py`).
+    - *Symptom*: Running `cat <largefile>` inside `TERM.PRL` and pressing
+      `Ctrl+C` (`0x03`) failed to abort output promptly; `cat` output kept
+      flooding the console for >80 seconds (still `18,212 B` queued after
+      `45.97s` on physical RC2014) and follow-up commands appeared hung.
+    - *Root Cause*: `_reader_loop()` buffered up to `MAX_RING_BYTES` (32,768 B)
+      in `self.rx_buf` under PTY backpressure. Although `TERM.PRL` delivered
+      `0x03` immediately and the Linux kernel killed `cat` with `SIGINT`,
+      `write_input()` never discarded the stale 32 KB already sitting in
+      `self.rx_buf`. Additionally, `start_pty()` called `os.setsid` without
+      explicit `fcntl.ioctl(0, termios.TIOCSCTTY, 0)` for non-bash shells.
+    - *Resolution*:
+      - Added `_setup_ctty()` (`os.setsid()` + `TIOCSCTTY`) in `start_pty()`.
+      - Added `_should_flush_rx_on_sig()` + generation counter `rx_gen` in
+        `_TermSession`: when cooked-TTY `ISIG` is enabled and `NOFLSH` is clear
+        (leaving raw apps like `vi`/`less` untouched) and `VINTR`/`VQUIT` is
+        sent, `write_input()` clears `self.rx_buf`, calls `tcflush(TCIFLUSH)`,
+        writes the signal byte, and wakes `_reader_loop`.
+      - Added `self.rx_space.set()` in `read_chunk_rle()` non-RLE path.
+      - Added Step 8 in `tests/test_cpnet_term_proto.py` (flushed 32,768 B ->
+        88 B) and re-verified live on physical RC2014 (`q_before=32768 ->
+        q_after=0`, `^C` + prompt in `2.80s`, follow-up command verified).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
