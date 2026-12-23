@@ -358,12 +358,13 @@ def run_single_cycle(
             f"Buffer: {repr(out_wp[-350:])}"
         )
 
-    # 2c. Install valid CPNET.KEY -> X25519 + PSK + TOFU + ENC_PASS
-    for cmd in ("ERA CPNET.KEY", "A:PIP CPNET.KEY=CPNET.ORG"):
+    # 2c. Install valid CPNET.KEY -> enable full FMT=0x82 -> X25519 + PSK
+    for cmd in ("ERA CPNET.KEY", "A:PIP CPNET.KEY=CPNET.ORG",
+                "GIT ENCRYPT ON"):
         out_c, ok_c = send_cpm_cmd(drv, cmd, timeout=25.0)
         if not ok_c:
             return False, (
-                f"Step 2: Restore valid PSK '{cmd}' failed. "
+                f"Step 2: Setup cmd '{cmd}' failed. "
                 f"Buffer: {repr(out_c[-250:])}"
             )
 
@@ -528,7 +529,17 @@ def run_single_cycle(
         )
     drv.drain(0.15)
     drv.write(b"q")
-    _, p_rt, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+    _, p_rt, ok = read_plain_until(drv, b"Plugins for Editor", timeout=10.0)
+    if ok:
+        drv.drain(0.15)
+        drv.write(b"\x1b")
+        _, p_rt2, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+        p_rt += p_rt2
+    elif b"^K: Editor keys" in p_rt:
+        ok = True
+    else:
+        _, p_rt2, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+        p_rt += p_rt2
     if not ok or b"SECFILE.TXT*" in p_rt:
         return False, (
             f"Step 3: Return from TERM.PRL failed/dirty. "
@@ -636,10 +647,20 @@ def run_single_cycle(
             f"Buffer: {repr(p_hi[-350:])}"
         )
 
-    # Exit GIT.PRL cleanly -> Editor -> Splash (verify Free KB) -> J>
+    # Exit GIT.PRL cleanly -> Editor (dismiss Ctrl+P if reopened) -> Splash
     drv.drain(0.15)
     drv.write(b"\x1b")
-    _, p_gr, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+    _, p_gr, ok = read_plain_until(drv, b"Plugins for Editor", timeout=10.0)
+    if ok:
+        drv.drain(0.15)
+        drv.write(b"\x1b")
+        _, p_gr2, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+        p_gr += p_gr2
+    elif b"^K: Editor keys" in p_gr:
+        ok = True
+    else:
+        _, p_gr2, ok = read_plain_until(drv, b"^K: Editor keys", timeout=20.0)
+        p_gr += p_gr2
     if not ok or b"SECFILE.TXT*" in p_gr:
         return False, (
             f"Step 4: Clean return from GIT.PRL failed/dirty. "
