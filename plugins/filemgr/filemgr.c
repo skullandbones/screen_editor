@@ -12,7 +12,7 @@
  *   - Direct [E]dit into host SE editor via host->clear_document/insert_line
  *============================================================================*/
 
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 
 #include <ctype.h>
 #include <dirent.h>
@@ -761,7 +761,7 @@ static void fm_view_file(fm_state_t *st)
     while (1) {
         int r, k;
         size_t pos = off;
-        char line[128];
+        char line[384];
 
         fm_inv_off(st);
         st->host->locate(1, 1);
