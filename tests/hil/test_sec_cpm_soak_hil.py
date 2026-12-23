@@ -248,25 +248,24 @@ def run_ctrl_p_slot(
         return plain_pl, False
     drv.drain(0.2)
     send_slow(drv, b"\x1b[A", delay=0.003)
-    raw_ret = b""
-    deadline = time.monotonic() + 15.0
+    raw_ret, plain_ret, got_pop = read_plain_until(
+        drv, b"[ESC]=Exit", timeout=3.5
+    )
     returned_ed = False
-    while time.monotonic() < deadline:
-        chunk = drv.read_all()
-        if chunk:
-            raw_ret += chunk
-            plain_ret = strip_ansi(raw_ret)
-            if b"^K: Editor keys" in plain_ret:
-                time.sleep(0.15)
-                raw_ret += drv.drain(0.2)
-                returned_ed = True
-                break
-            if b"[ESC]=Exit" in plain_ret:
-                time.sleep(0.15)
-                drv.drain(0.15)
-                drv.write(b"\x1b")
-        else:
-            time.sleep(0.03)
+    if got_pop:
+        drv.drain(0.15)
+        drv.write(b"\x1b")
+        raw2, plain2, returned_ed = read_plain_until(
+            drv, b"^K: Editor keys", timeout=15.0
+        )
+        raw_ret += raw2
+    elif b"^K: Editor keys" in plain_ret:
+        returned_ed = True
+    else:
+        raw2, plain2, returned_ed = read_plain_until(
+            drv, b"^K: Editor keys", timeout=15.0
+        )
+        raw_ret += raw2
     return plain_pl + b"\n---RET---\n" + strip_ansi(raw_ret), returned_ed
 
 

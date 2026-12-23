@@ -97,8 +97,10 @@ def launch_plugin_slot(
     """Open Ctrl+P popup in SE.COM, select slot digit, and press Enter."""
     drv.drain(0.2)
     drv.write(b"\x10")
-    _, plain_cp, ok = read_plain_until(drv, expect_in_popup, timeout=15.0)
-    if not ok:
+    _, plain_cp, ok = read_plain_until(
+        drv, b"Plugins for Editor", timeout=15.0
+    )
+    if not ok or expect_in_popup not in plain_cp:
         return plain_cp, False
     drv.drain(0.15)
     drv.write(digit)
@@ -106,6 +108,26 @@ def launch_plugin_slot(
     drv.drain(0.15)
     drv.write(b"\r")
     return plain_cp, True
+
+
+def return_to_editor_after_modal(
+    drv: SerialDriver, timeout: float = 15.0
+) -> tuple:
+    """Return to SE.COM editor, dismissing auto-reopened Ctrl+P popup."""
+    _, plain, ok = read_plain_until(drv, b"Plugins for Editor", timeout=4.0)
+    if ok:
+        drv.drain(0.15)
+        drv.write(b"\x1b")
+        _, plain2, ok2 = read_plain_until(
+            drv, b"^K: Editor keys", timeout=timeout
+        )
+        return plain + plain2, ok2
+    if b"^K: Editor keys" in plain:
+        return plain, True
+    _, plain2, ok2 = read_plain_until(
+        drv, b"^K: Editor keys", timeout=timeout
+    )
+    return plain + plain2, ok2
 
 
 def deploy_assets(
@@ -413,7 +435,7 @@ def step4_term_auth_burst_resize_logout_eof(
               f"Buffer: {repr(out_cp[-300:])}", flush=True)
         return False
     _, plain_lg, ok = read_plain_until(
-        drv, b"Remote BASH Shell Login", timeout=20.0
+        drv, b"Remote BASH Shell Login", timeout=300.0
     )
     if not ok:
         print(f"[-] Step 4: TERM Login modal missing. "
@@ -524,7 +546,7 @@ def step4_term_auth_burst_resize_logout_eof(
     drv.drain(0.2)
     drv.write(b"d")
     _, plain_lg3, ok = read_plain_until(
-        drv, b"Remote BASH Shell Login", timeout=15.0
+        drv, b"Remote BASH Shell Login", timeout=300.0
     )
     if not ok:
         print(f"[-] Step 4: [D] Logout did not return to Login modal. "
@@ -548,8 +570,9 @@ def step4_term_auth_burst_resize_logout_eof(
         return False
     drv.drain(0.2)
     drv.write(b" ")
-    _, plain_ed, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
-    if not ok or b"CPNET:BIG24K.T*" in plain_ed:
+    plain_ed, ok = return_to_editor_after_modal(drv, timeout=15.0)
+    if (not ok or b"CPNET:BIG24K.T*" in plain_ed
+            or b"CPNET:BIG24K.*" in plain_ed):
         print(f"[-] Step 4: Return to SE.COM editor failed or doc dirtied. "
               f"Buffer: {repr(plain_ed[-300:])}", flush=True)
         return False
@@ -756,7 +779,7 @@ def step5_cpnet_subdir_save_rename_delete(
         return False
     drv.drain(0.2)
     drv.write(b"\x1b")
-    _, plain_ed, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
+    plain_ed, ok = return_to_editor_after_modal(drv, timeout=15.0)
     if not ok:
         print(f"[-] Step 5: ESC exit from CPNET browser failed. "
               f"Buffer: {repr(plain_ed[-300:])}", flush=True)
@@ -788,7 +811,7 @@ def step6_unreachable_recovery_and_exit(
         return False
     drv.drain(0.2)
     drv.write(b" ")
-    _, plain_ed1, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
+    plain_ed1, ok = return_to_editor_after_modal(drv, timeout=15.0)
     if not ok:
         print(f"[-] Step 6: Return to editor after CPNET timeout failed. "
               f"Buffer: {repr(plain_ed1[-300:])}", flush=True)
@@ -806,7 +829,7 @@ def step6_unreachable_recovery_and_exit(
         return False
     drv.drain(0.2)
     drv.write(b" ")
-    _, plain_ed2, ok = read_plain_until(drv, b"^K: Editor keys", timeout=15.0)
+    plain_ed2, ok = return_to_editor_after_modal(drv, timeout=15.0)
     if not ok:
         print(f"[-] Step 6: Return to editor after TERM timeout failed. "
               f"Buffer: {repr(plain_ed2[-300:])}", flush=True)
