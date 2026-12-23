@@ -143,6 +143,7 @@ def run_tests() -> bool:
             lockout_s=2.0,
             max_failures=3,
             allow_insecure_auth=True,
+            hist_file=os.path.join(tmpdir, "proto_term.hist"),
         )
 
         # Attempt 1: root unconditionally rejected
@@ -404,6 +405,7 @@ def run_tests() -> bool:
             cwd=tmpdir,
             fail_delay_s=0.0,
             allow_insecure_auth=False,
+            hist_file=os.path.join(tmpdir, "strict_term.hist"),
         )
         r_noenc = strict_svc.handle_payload(
             0x33, FNC_TERM_OPEN,
@@ -493,6 +495,7 @@ def run_tests() -> bool:
             80, 24, "xterm",
             shell_cmd=["/bin/bash", "--noprofile", "--norc"],
             cwd=tmpdir,
+            hist_file=os.path.join(tmpdir, "bp_term.hist"),
         ):
             print("[-] Step 7: Failed to start PTY for backpressure test.",
                   flush=True)
@@ -542,6 +545,7 @@ def run_tests() -> bool:
             80, 24, "xterm",
             shell_cmd=["/bin/bash", "--noprofile", "--norc"],
             cwd=tmpdir,
+            hist_file=os.path.join(tmpdir, "cc_term.hist"),
         ):
             print("[-] Step 8: Failed to start PTY for Ctrl+C test.",
                   flush=True)
@@ -590,6 +594,113 @@ def run_tests() -> bool:
             sess_cc.close_pty()
         print(f"[+] Step 8: Instant Ctrl+C abort verified (flushed {q_pre}B "
               f"backlog; post-Ctrl+C output={len(got_cc)}B).", flush=True)
+
+        print("[*] Step 9: Verifying isolated TERM.PRL HISTFILE leaves host "
+              "~/.bash_history untouched...", flush=True)
+        fake_home = os.path.join(tmpdir, "fake_home")
+        os.makedirs(fake_home, exist_ok=True)
+        host_hist = os.path.join(fake_home, ".bash_history")
+        seed_hist = "./bridgeSC131.sh --enable-shell\n"
+        with open(host_hist, "w", encoding="utf-8") as fp:
+            fp.write(seed_hist)
+        exp_term_hist = os.path.join(fake_home, ".cpnet_term_history")
+        custom_hist = os.path.join(fake_home, "custom_term.hist")
+
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = fake_home
+        try:
+            sess_hf = _TermSession(
+                sid=0x36, session_id=10, nonce=b"\x00" * 16,
+                authenticated=True, username="demouser",
+                rle_enabled=True, max_rx_chunk=MAX_RX_HBIOS,
+            )
+            if not sess_hf.start_pty(
+                80, 24, "xterm",
+                shell_cmd=["/bin/bash", "--noprofile", "--norc", "-i"],
+                cwd=fake_home,
+            ):
+                print("[-] Step 9: Failed to start default HISTFILE PTY.",
+                      flush=True)
+                return False
+            try:
+                sess_hf.write_input(
+                    b'echo "HF=${HISTFILE}|CT=${CPNET_TERM}"\n'
+                    b"echo TERM_ISO_''MARKER\n"
+                    b"exit\n"
+                )
+                got_hf = bytearray()
+                dl_hf = time.monotonic() + 5.0
+                while time.monotonic() < dl_hf:
+                    chunk, more = sess_hf.read_chunk(MAX_RX_HBIOS)
+                    if chunk:
+                        got_hf.extend(chunk)
+                    elif sess_hf.eof:
+                        break
+                    elif not more:
+                        time.sleep(0.02)
+            finally:
+                sess_hf.close_pty()
+
+            exp_line = f"HF={exp_term_hist}|CT=1".encode("utf-8")
+            with open(host_hist, "r", encoding="utf-8") as fp:
+                host_after = fp.read()
+            term_after = ""
+            if os.path.isfile(exp_term_hist):
+                with open(exp_term_hist, "r", encoding="utf-8") as fp:
+                    term_after = fp.read()
+            if (exp_line not in got_hf
+                    or host_after != seed_hist
+                    or "TERM_ISO_" not in term_after):
+                print(f"[-] Step 9: Default HISTFILE isolation failed! "
+                      f"host={host_after!r} term={term_after!r} "
+                      f"Buffer: {repr(bytes(got_hf[-250:]))}", flush=True)
+                return False
+
+            sess_ch = _TermSession(
+                sid=0x37, session_id=11, nonce=b"\x00" * 16,
+                authenticated=True, username="demouser",
+                rle_enabled=True, max_rx_chunk=MAX_RX_HBIOS,
+            )
+            if not sess_ch.start_pty(
+                80, 24, "xterm",
+                shell_cmd=["/bin/bash", "--noprofile", "--norc", "-i"],
+                cwd=fake_home,
+                hist_file=custom_hist,
+            ):
+                print("[-] Step 9: Failed to start custom HISTFILE PTY.",
+                      flush=True)
+                return False
+            try:
+                sess_ch.write_input(
+                    b"echo CUSTOM_HIST_''MARKER\nexit\n"
+                )
+                dl_ch = time.monotonic() + 5.0
+                while time.monotonic() < dl_ch and not sess_ch.eof:
+                    sess_ch.read_chunk(MAX_RX_HBIOS)
+                    time.sleep(0.02)
+            finally:
+                sess_ch.close_pty()
+
+            custom_after = ""
+            if os.path.isfile(custom_hist):
+                with open(custom_hist, "r", encoding="utf-8") as fp:
+                    custom_after = fp.read()
+            with open(host_hist, "r", encoding="utf-8") as fp:
+                host_after2 = fp.read()
+            if ("CUSTOM_HIST_" not in custom_after
+                    or host_after2 != seed_hist):
+                print(f"[-] Step 9: Custom HISTFILE override failed! "
+                      f"custom={custom_after!r} host={host_after2!r}",
+                      flush=True)
+                return False
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+        print("[+] Step 9: Isolated TERM.PRL HISTFILE (~/.cpnet_term_history "
+              "+ custom override) verified; host ~/.bash_history untouched.",
+              flush=True)
 
         elapsed = time.monotonic() - t0
         print(f"[+] All CP/NET-TERM Protocol tests PASSED in {elapsed:.2f}s!",

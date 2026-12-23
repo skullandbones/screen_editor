@@ -890,6 +890,7 @@ class CpnetSerialServer:
         enable_shell: bool = False,
         shell_user: Optional[str] = None,
         shell_auth_file: Optional[str] = None,
+        shell_histfile: Optional[str] = None,
         term_service: Optional[CpnetTermService] = None,
         enable_git: bool = False,
         git_root: Optional[str] = None,
@@ -910,6 +911,7 @@ class CpnetSerialServer:
             allow_insecure_auth=allow_insecure_auth,
             psk_file=psk_file,
             host_id_file=host_id_file,
+            hist_file=shell_histfile,
         )
         if enable_git:
             self.term_service.allow_ext_auth = True
@@ -1139,6 +1141,14 @@ def main() -> int:
         help="Salted SHA-256 auth file (default: Linux PAM authentication).",
     )
     parser.add_argument(
+        "--shell-histfile",
+        default=None,
+        help=(
+            "Isolated shell history file for TERM.PRL "
+            "(default: ~/.cpnet_term_history)."
+        ),
+    )
+    parser.add_argument(
         "--enable-git",
         action="store_true",
         help="Enable authenticated FMT=0x80/0x81 CP/NET-GIT host service.",
@@ -1191,6 +1201,7 @@ def main() -> int:
         enable_shell=args.enable_shell,
         shell_user=args.shell_user,
         shell_auth_file=args.shell_auth_file,
+        shell_histfile=args.shell_histfile,
         enable_git=args.enable_git,
         git_root=args.git_root,
         git_session_ttl=args.git_session_ttl,

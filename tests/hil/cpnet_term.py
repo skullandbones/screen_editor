@@ -83,6 +83,7 @@ MAX_RX_CHUNK = 104       # Fits 128B BDOS 67 DMA even with 14B SEC v2.0 AEAD
 MAX_RX_HBIOS = 224       # Direct HBIOS 256B frame (224 + 3 + 14 = 241 <= 255)
 MAX_RING_BYTES = 32768
 TERM_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,16}$")
+DEFAULT_TERM_HISTFILE = "~/.cpnet_term_history"
 
 
 # -----------------------------------------------------------------------------
@@ -322,6 +323,7 @@ class _TermSession:
         term_name: str,
         shell_cmd: Optional[list[str]] = None,
         cwd: Optional[str] = None,
+        hist_file: Optional[str] = None,
     ) -> bool:
         """Allocates PTY and spawns interactive shell process."""
         self.close_pty()
@@ -333,6 +335,13 @@ class _TermSession:
         env["TERM"] = term_name if TERM_NAME_RE.match(term_name) else "vt100"
         env["COLUMNS"] = str(cols)
         env["LINES"] = str(rows)
+        env["CPNET_TERM"] = "1"
+        resolved_hist = (
+            DEFAULT_TERM_HISTFILE if hist_file is None else hist_file
+        )
+        env["HISTFILE"] = (
+            os.path.expanduser(resolved_hist) if resolved_hist else ""
+        )
 
         cmd = shell_cmd if shell_cmd else [
             os.environ.get("SHELL", "/bin/bash"), "-l"
@@ -607,6 +616,7 @@ class CpnetTermService:
         psk: Optional[bytes] = None,
         psk_file: Optional[str] = None,
         host_id_file: Optional[str] = None,
+        hist_file: Optional[str] = None,
     ) -> None:
         self.enabled = enabled
         self.allow_ext_auth = allow_ext_auth
@@ -617,6 +627,7 @@ class CpnetTermService:
         self._auth_verifier = auth_verifier
         self._shell_cmd = shell_cmd
         self._cwd = cwd
+        self._hist_file = hist_file
         self._fail_delay_s = fail_delay_s
         self._lockout_s = lockout_s
         self._max_failures = max_failures
@@ -1047,6 +1058,7 @@ class CpnetTermService:
             term_name=term_name,
             shell_cmd=self._shell_cmd,
             cwd=self._cwd,
+            hist_file=self._hist_file,
         )
         if not ok:
             return bytes([TERM_ERR_GENERAL])

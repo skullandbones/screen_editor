@@ -23,6 +23,7 @@ GIT_ROOT=""
 GIT_SESSION_TTL=""
 SHELL_USER=""
 SHELL_AUTH_FILE=""
+SHELL_HISTFILE=""
 PSK_FILE=""
 HOST_ID_FILE=""
 ALLOW_INSECURE_AUTH=0
@@ -58,6 +59,8 @@ Options:
   --git-session-ttl S Idle seconds for GIT.COM session cache (default: 1800)
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
   --shell-auth-file F 0600 scrypt/SHA-256 auth file for TERM/GIT (default: PAM)
+  --shell-histfile F  Isolated history file for TERM.PRL
+                      (default: ~/.cpnet_term_history)
   --psk-file F        0600 32-byte PSK file for CP/NET-SEC v2.0 mutual auth
   --host-id-file F    0600 8-byte Host ID fingerprint file for CP/NET-SEC v2.0
   --allow-insecure-auth Allow legacy unencrypted FMT=0x80 auth (NOT recommended)
@@ -138,6 +141,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --shell-auth-file=*)
             SHELL_AUTH_FILE="${1#*=}"
+            shift
+            ;;
+        --shell-histfile)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --shell-histfile requires a file path." >&2
+                exit 1
+            fi
+            SHELL_HISTFILE="$2"
+            shift 2
+            ;;
+        --shell-histfile=*)
+            SHELL_HISTFILE="${1#*=}"
             shift
             ;;
         --psk-file)
@@ -328,6 +343,9 @@ if [[ "${NO_RTSCTS_B}" -eq 1 ]]; then
 fi
 if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
     CPNET_EXTRA_ARGS+=(--enable-shell)
+    if [[ -n "${SHELL_HISTFILE}" ]]; then
+        CPNET_EXTRA_ARGS+=(--shell-histfile "${SHELL_HISTFILE}")
+    fi
     echo "[*] Remote BASH     : ENABLED (bridge bound to 127.0.0.1)"
 fi
 if [[ "${ENABLE_GIT}" -eq 1 ]]; then
