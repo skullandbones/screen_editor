@@ -157,8 +157,9 @@ def run_single_cycle(
 
     # Verify Ctrl+K Help overlay
     drv.write(b"\x0b")
-    out_h = drv.read_until(b"Keybindings", timeout=10.0)
-    if b"Keybindings" not in out_h:
+    out_h = drv.read_until(b"return to File Manager", timeout=10.0)
+    if (b"Keyboard Reference & Usage Guide" not in out_h
+            or b"return to File Manager" not in out_h):
         msg = f"Help overlay missing. Buffer: {repr(out_h[-250:])}"
         print(f"[-] Step 2: {tag} {msg}", flush=True)
         return False, f"Step 2: {msg}"
