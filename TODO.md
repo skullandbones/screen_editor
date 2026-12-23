@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (189 Bugs Resolved;
+- **Status**: Active / 0 Open (190 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.187 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.188 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -4009,6 +4009,33 @@ have been resolved and archived.
       - Added Step 8 in `tests/test_cpnet_term_proto.py` (flushed 32,768 B ->
         88 B) and re-verified live on physical RC2014 (`q_before=32768 ->
         q_after=0`, `^C` + prompt in `2.80s`, follow-up command verified).
+
+  - [x] **Bug 2.1.188: `CP/NET-TERM` Remote Shell Pollutes Host `$HISTFILE`,
+    Dropping/Displacing `bridgeSC131.sh` From Shell History [FIXED]**:
+    - *Hardware / Platform*: Linux host running `bridgeSC131.sh` /
+      `bridgeRC2014.sh` with `--enable-shell` (`TERM.PRL`).
+    - *Reference*: `_TermSession.start_pty`, `CpnetTermService.__init__`
+      (`tests/hil/cpnet_term.py`), `CpnetSerialServer`
+      (`tests/hil/cpnet_server.py`), `bridgeSC131.sh`, `bridgeRC2014.sh`.
+    - *Symptom*: Stopping `bridgeSC131.sh` after using `TERM.PRL` caused the
+      host shell history to lose or displace the last executed
+      `bridgeSC131.sh` command.
+    - *Root Cause*: `_TermSession.start_pty()` copied `os.environ` without
+      isolating `HISTFILE` and spawned `$SHELL -l`. When the remote `TERM.PRL`
+      shell exited or received `SIGHUP` from `close_pty()`, it flushed its
+      history into the host user's shared `~/.bash_history` / `~/.zsh_history`.
+      Prompt-time history sync hooks (`PROMPT_COMMAND` / zsh `SHARE_HISTORY`)
+      or non-`histappend` overwrites then replaced or displaced the host
+      shell's `bridgeSC131.sh` entry.
+    - *Resolution*:
+      - Added `DEFAULT_TERM_HISTFILE = "~/.cpnet_term_history"` in
+        `tests/hil/cpnet_term.py`; `start_pty()` now sets `CPNET_TERM=1` and
+        isolates `HISTFILE` to `~/.cpnet_term_history` by default.
+      - Added optional `--shell-histfile` override across `cpnet_server.py`,
+        `bridgeSC131.sh`, and `bridgeRC2014.sh`.
+      - Added Step 9 in `tests/test_cpnet_term_proto.py` verifying default
+        `~/.cpnet_term_history` isolation, custom `--shell-histfile` override,
+        and zero mutation of host `~/.bash_history`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
