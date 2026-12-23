@@ -527,6 +527,70 @@ def run_tests() -> bool:
         print(f"[+] Step 7: Lossless PTY backpressure verified "
               f"({len(got_bp)}B delivered, zero dropped tail).", flush=True)
 
+        print("[*] Step 8: Verifying instant Ctrl+C abort and stale 32KB "
+              "RX backlog flush during `cat`...", flush=True)
+        big_cat = os.path.join(tmpdir, "big_cat.txt")
+        with open(big_cat, "wb") as fp:
+            for idx in range(1, 3001):
+                fp.write(f"CATL_{idx:04d}_{'Z' * 60}\n".encode("ascii"))
+        sess_cc = _TermSession(
+            sid=0x35, session_id=9, nonce=b"\x00" * 16,
+            authenticated=True, username="demouser",
+            rle_enabled=True, max_rx_chunk=MAX_RX_HBIOS,
+        )
+        if not sess_cc.start_pty(
+            80, 24, "xterm",
+            shell_cmd=["/bin/bash", "--noprofile", "--norc"],
+            cwd=tmpdir,
+        ):
+            print("[-] Step 8: Failed to start PTY for Ctrl+C test.",
+                  flush=True)
+            return False
+        try:
+            sess_cc.write_input(
+                f"cat {big_cat}; echo CAT_REACHED_EOF\n".encode("ascii")
+            )
+            # Wait until 32KB rx_buf fills completely under backpressure
+            dl_fill = time.monotonic() + 5.0
+            while time.monotonic() < dl_fill:
+                with sess_cc.rx_lock:
+                    if len(sess_cc.rx_buf) >= 32000:
+                        break
+                time.sleep(0.02)
+            with sess_cc.rx_lock:
+                q_pre = len(sess_cc.rx_buf)
+            if q_pre < 16000:
+                print(f"[-] Step 8: Expected full rx_buf before Ctrl+C, "
+                      f"got {q_pre}B.", flush=True)
+                return False
+
+            sess_cc.write_input(b"\x03")
+            sess_cc.wait_for_output(max_wait_s=0.5)
+            time.sleep(0.15)
+            sess_cc.write_input(b"echo AFTER_CTRLC_''OK\n")
+            got_cc = bytearray()
+            dl_cc = time.monotonic() + 5.0
+            while time.monotonic() < dl_cc:
+                chunk, more = sess_cc.read_chunk(MAX_RX_HBIOS)
+                if chunk:
+                    got_cc.extend(chunk)
+                    if b"AFTER_CTRLC_OK" in got_cc:
+                        break
+                elif not more:
+                    time.sleep(0.01)
+            if (b"AFTER_CTRLC_OK" not in got_cc
+                    or b"CAT_REACHED_EOF" in got_cc
+                    or b"CATL_3000_" in got_cc
+                    or len(got_cc) > 8192):
+                print(f"[-] Step 8: Ctrl+C did not flush stale rx_buf or "
+                      f"abort cat! pre={q_pre}B post={len(got_cc)}B "
+                      f"tail={repr(bytes(got_cc[-250:]))}", flush=True)
+                return False
+        finally:
+            sess_cc.close_pty()
+        print(f"[+] Step 8: Instant Ctrl+C abort verified (flushed {q_pre}B "
+              f"backlog; post-Ctrl+C output={len(got_cc)}B).", flush=True)
+
         elapsed = time.monotonic() - t0
         print(f"[+] All CP/NET-TERM Protocol tests PASSED in {elapsed:.2f}s!",
               flush=True)

@@ -313,6 +313,7 @@ class _TermSession:
     rle_enabled: bool = False
     fast_plain_io: bool = False
     max_rx_chunk: int = MAX_RX_CHUNK
+    rx_gen: int = 0
 
     def start_pty(
         self,
@@ -336,6 +337,14 @@ class _TermSession:
         cmd = shell_cmd if shell_cmd else [
             os.environ.get("SHELL", "/bin/bash"), "-l"
         ]
+
+        def _setup_ctty() -> None:
+            os.setsid()
+            try:
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            except OSError:
+                pass
+
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -344,7 +353,7 @@ class _TermSession:
                 stderr=slave_fd,
                 cwd=cwd or os.path.expanduser("~"),
                 env=env,
-                preexec_fn=os.setsid,
+                preexec_fn=_setup_ctty,
                 close_fds=True,
             )
         except OSError:
@@ -372,6 +381,7 @@ class _TermSession:
         while not self.reader_stop.is_set() and self.master_fd is not None:
             with self.rx_lock:
                 space = MAX_RING_BYTES - len(self.rx_buf)
+                gen = self.rx_gen
                 if space <= 0:
                     self.rx_space.clear()
             if space <= 0:
@@ -405,11 +415,48 @@ class _TermSession:
                 self.rx_ready.set()
                 break
             with self.rx_lock:
+                if self.rx_gen != gen:
+                    continue
                 self.rx_buf.extend(chunk)
             self.rx_ready.set()
 
+    def _should_flush_rx_on_sig(self, data: bytes) -> bool:
+        """Return True if data triggers a cooked-TTY SIGINT/SIGQUIT flush."""
+        if self.master_fd is None:
+            return False
+        try:
+            attrs = termios.tcgetattr(self.master_fd)
+        except (termios.error, OSError):
+            return False
+        lflag = attrs[3]
+        if not (lflag & termios.ISIG) or (lflag & termios.NOFLSH):
+            return False
+        cc = attrs[6]
+        sig_bytes = set()
+        for idx in (termios.VINTR, termios.VQUIT):
+            val = cc[idx]
+            bval = val[0] if isinstance(val, (bytes, bytearray)) else int(val)
+            if bval != 0:
+                sig_bytes.add(bval)
+        return any(b in sig_bytes for b in data)
+
     def write_input(self, data: bytes) -> None:
         if not data or self.master_fd is None:
+            return
+        if self._should_flush_rx_on_sig(data):
+            with self.rx_lock:
+                self.rx_gen += 1
+                self.rx_buf.clear()
+                self.rx_ready.clear()
+                try:
+                    termios.tcflush(self.master_fd, termios.TCIFLUSH)
+                except (termios.error, OSError):
+                    pass
+                try:
+                    os.write(self.master_fd, data)
+                except OSError:
+                    self.eof = True
+                self.rx_space.set()
             return
         try:
             os.write(self.master_fd, data)
@@ -463,6 +510,8 @@ class _TermSession:
             if not self.rle_enabled or max_len < 4:
                 chunk = bytes(self.rx_buf[:max_len])
                 del self.rx_buf[:len(chunk)]
+                if chunk:
+                    self.rx_space.set()
                 return chunk, len(self.rx_buf) > 0, False
 
             buf = self.rx_buf
