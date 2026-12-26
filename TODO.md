@@ -4044,11 +4044,11 @@ have been resolved and archived.
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
 - **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
-  30 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+  31 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
   2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34,
-  2.2.35, 2.2.36, 2.2.37 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6
-  Rejected).
+  2.2.35, 2.2.36, 2.2.37, 2.2.38 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5,
+  2.2.6 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -4913,6 +4913,65 @@ have been resolved and archived.
         `sys/`, `lowdir/`, uppercase `UPDIR/`, and 33rd entry `WORDCNT.OVL`),
         `lowdir/` -> `../` -> `C:/` traversal, and nested file opens (PASS in
         `167.04s`).
+  - [x] **Bug 2.2.38: `SE_NEXT.COM` + `NEXTFS.PRL` Open/Save Browser Displays
+    Only 8.3 Short Aliases Instead of NextZXOS Long Filenames (LFNs) [FIXED]**:
+    - *Hardware / Platform*: ZX Spectrum Next / NextCPM (`SE_NEXT.COM` +
+      `NEXTFS.PRL`).
+    - *Reference*: `plugins/nextfs.asm` (`VFS_LIST_DIR`, `VLD_REQ_BATCH`,
+      `VLD_EMIT_LFN`); `src/se_next_cpm.asm` (`DIR_LFN_BUF`);
+      `src/core/plugin_mgr.asm` (`COLLECT_FAT_DIR_ENTRIES`,
+      `FILTER_FAT_DIR_ENTRIES`); `src/core/ui_browser.asm` (`INIT_DIR_LAYOUT`,
+      `SORT_DIR_ENTRIES`, `CALC_DIR_PAGES`, `DISPLAY_DIR_PAGE`, `DRAW_HL_ON`,
+      `DRAW_HL_OFF`, `PREP_HL_CELL_DISP`);
+      `tests/test_nextfs_dir_listing.py`.
+    - *Symptom*: Even after fixing directory visibility (Bug 2.2.37), browsing
+      NextZXOS FAT32/FAT16 drives (`C:`, `M:`) in `SE_NEXT.COM` rendered VFAT
+      long-named files and directories exclusively as mangled uppercase 8.3
+      aliases (`LONGFI~1.TXT`, `MYPROJ~1/`, `VERY_L~1.TXT`) in the 5-column x
+      15-char CP/M grid, obscuring true filenames.
+    - *Root Cause*:
+      1. `NEXTFS.PRL` invoked `DOS_CATALOG` (`$011E`) with `C = 5` without
+         setting bit 1 (`0x02` = LFN availability flag on byte 6 bit 7) and
+         never queried NextZXOS `IDE_GET_LFN` (`$01B7`).
+      2. `SE_NEXT.COM`'s directory browser stored only 13-byte 8.3 entries in
+         `DIR_NAMES_BUF` and fixed 80x24 layout to 5 columns x 15 chars
+         (`12` visible chars/cell), leaving no display slot for mixed-case
+         LFNs.
+    - *Resolution*:
+      - Updated `plugins/nextfs.asm` to call `DOS_CATALOG` (`$011E`) with
+        `C = 7` (`0x01 | 0x02 | 0x04`), capture the returned directory handle
+        (`HL -> CAT_DIR_HANDLE`), and when `VFS_FLAG_LFN` (`0x01`) is set in
+        `VFS_REQ_FLAGS`, invoke `IDE_GET_LFN` (`$01B7`) via
+        `TRAMP_NEXTCPM_USERF` (`IX = CAT_DIR_HANDLE`,
+        `BC = ACTIVE_LINE_BUF + 640`) for entries with byte 6 bit 7 set,
+        emitting 24-byte null-terminated display strings
+        (up to 23 visible chars, truncating overflow cleanly with `..` or `../`
+        for dirs) into the parallel `DIR_LFN_BUF` pointer passed via
+        `VFS_REQ_START_LINE`. Plain 8.3 entries bypass `IDE_GET_LFN` cleanly.
+      - Overlaid `DIR_LFN_BUF` (`LINE_STORAGE + 1408`, 108 entries x 24 B =
+        2,592 B) and 28-byte scratch inside `LINE_STORAGE` (`< CFG_IO_BUF` at
+        `+4096`) in `src/se_next_cpm.asm` with zero BSS growth and zero impact
+        on `SE.COM` (`IFDEF TARGET_NEXT_CPM`).
+      - Updated `SORT_DIR_ENTRIES` and `FILTER_FAT_DIR_ENTRIES` to permute
+        `DIR_LFN_BUF` in lockstep with `DIR_NAMES_BUF`.
+      - Switched `INIT_DIR_LAYOUT` (refreshed via `CALC_DIR_PAGES` on every
+        drive/directory switch) to a 3-column x 25-char grid (`23` visible
+        chars/cell, `36` entries/page on 80x24; `4` x `28`, `108`/page on
+        120x40) in NextZXOS FAT mode while preserving the 5-column grid on
+        CP/M drives (`A:`/`B:`).
+      - Updated `DISPLAY_DIR_PAGE`, `DRAW_HL_ON`, and `DRAW_HL_OFF` to render
+        and highlight mixed-case LFNs from `DIR_LFN_BUF` (width 23) while
+        auto-filling `[ ... ]` and `LOAD_LINE_TEMP` with the paired canonical
+        8.3 short alias from `DIR_NAMES_BUF` so `[TAB]` + `Enter` opens/edits
+        and traverses LFN files/directories cleanly via `+3DOS` `DOS_OPEN`.
+      - Extended `tests/test_nextfs_dir_listing.py` and verified live in
+        headless ZEsarUX TBBlue NextCPM (`288.69s`, PASS): verbatim LFN file
+        (`longfilename_test.txt`), verbatim LFN directory (`MyProjectsDir/`),
+        clean >23-char truncation (`very_long_filename_be..`), 3-column
+        multi-page `Page 1/2` -> `Page 2/2` (`z_page2_tail_lfn.txt`, 38 total
+        entries > 32 batch & > 36 page), and `[TAB]` arrow selection entering
+        `MyProjectsDir/` (`MYPROJ~1/`) and opening nested
+        `project_notes_v2.txt` (`PROJEC~1.TXT`).
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and

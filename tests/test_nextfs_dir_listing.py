@@ -47,12 +47,71 @@ from test_nextcpm_regression import (  # noqa: E402
 )
 
 MMC_DEFAULT = os.path.join(PROJECT_DIR, "disks", "tbblue_nextfs_dir.mmc")
-MMC_SEED = os.path.join(PROJECT_DIR, "disks", "tbblue_nextcpm_reg.mmc")
 DEFAULT_PORT = 10079
 
 STOCK_LOWER_DIRS = ("demos", "docs", "dot", "games", "nextzxos", "sys")
 UP_FILE_CONTENT = "Uppercase UPDIR nested file OK"
 LOW_FILE_CONTENT = "Lowercase lowdir nested file OK"
+PROJ_FILE_CONTENT = "Nested LFN file inside MyProjectsDir OK"
+LONG_TRUNC_FILE = "very_long_filename_beyond_23_chars.txt"
+LONG_TRUNC_DISP = "very_long_filename_be.."
+PAGE2_TAIL_FILE = "z_page2_tail_lfn.txt"
+KEY_CAPS_SHIFT = 133
+
+
+def press_caps_key(emu, ascii_code):
+    """Send Caps Shift + key on NextCPM (e.g. '6'=Down, '8'=Right)."""
+    ns.zrcp(emu.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1 1")
+    time.sleep(0.15)
+    ns.zrcp(emu.sock, f"send-keys-event {ascii_code} 1 1")
+    time.sleep(0.3)
+    ns.zrcp(emu.sock, f"send-keys-event {ascii_code} 0 1")
+    ns.zrcp(emu.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0 1")
+    time.sleep(0.6)
+
+
+def press_down_arrow(emu):
+    """Send Down Arrow (Caps Shift + '6' on NextCPM)."""
+    press_caps_key(emu, 54)
+
+
+def press_right_arrow(emu):
+    """Send Right Arrow (Caps Shift + '8' on NextCPM)."""
+    press_caps_key(emu, 56)
+
+
+def press_pgup(emu):
+    """Send Page Up (Caps Shift + '4' = Inv Video on NextCPM)."""
+    press_caps_key(emu, 52)
+
+
+def press_pgdn(emu):
+    """Send Page Down (Caps Shift + '9' = Graph on NextCPM)."""
+    press_caps_key(emu, 57)
+
+
+def find_grid_cell(page_text, needle, col_width=25, left_pad=3):
+    """Locate 0-based (row, col) of needle inside a 3-column browser page."""
+    lines = page_text.splitlines()
+    eq_seen = 0
+    grid_row = 0
+    for line in lines:
+        if "========" in line:
+            eq_seen += 1
+            continue
+        if eq_seen < 2:
+            continue
+        if "--------" in line:
+            break
+        if len(line) <= left_pad:
+            continue
+        for col in range(3):
+            start = left_pad + col * col_width
+            cell = line[start:start + col_width].strip()
+            if cell == needle:
+                return grid_row, col
+        grid_row += 1
+    return None
 
 
 def find_cpm3_zip():
@@ -101,31 +160,37 @@ def stage_image(mmc, rebuild=False):
                   flush=True)
             return None
 
+    # Check if cached MMC already has all C:/ fixtures (avoid allocating new
+    # root clusters via mtools after NextZXOS has created CPM-A.P3D).
+    fixtures_needed = (
+        "UPPER83", "lower83", "longfilename_test.txt",
+        LONG_TRUNC_FILE, PAGE2_TAIL_FILE, "MFILE12",
+        "UPDIR", "lowdir", "MyProjectsDir",
+    )
     need_import = False
+    if os.path.exists(mmc) and not rebuild:
+        rc_chk, mdir_chk = mtools_capture("mdir", "-i", f"{mmc}@@1M", "::/")
+        if rc_chk != 0 or any(m not in mdir_chk for m in fixtures_needed):
+            os.remove(mmc)
+
     if not os.path.exists(mmc):
         os.makedirs(os.path.dirname(mmc), exist_ok=True)
-        if os.path.isfile(MMC_SEED) and not rebuild:
-            subprocess.run(
-                ["cp", "--sparse=always", MMC_SEED, mmc], check=True
-            )
-            os.chmod(mmc, 0o644)
-        else:
-            if not zip_path:
-                print("[-] Step 1: cpm3bin_unix.zip not found. Buffer: ''",
-                      flush=True)
-                return None
-            args = argparse.Namespace(
-                mmc=mmc,
-                base=TEMPLATE,
-                zip=zip_path,
-                autoexec="cpm",
-                add_file=[],
-            )
-            if ns.prepare(args) != 0:
-                print("[-] Step 1: MMC preparation failed. Buffer: ''",
-                      flush=True)
-                return None
-            need_import = True
+        if not zip_path:
+            print("[-] Step 1: cpm3bin_unix.zip not found. Buffer: ''",
+                  flush=True)
+            return None
+        args = argparse.Namespace(
+            mmc=mmc,
+            base=TEMPLATE,
+            zip=zip_path,
+            autoexec="cpm",
+            add_file=[],
+        )
+        if ns.prepare(args) != 0:
+            print("[-] Step 1: MMC preparation failed. Buffer: ''",
+                  flush=True)
+            return None
+        need_import = True
 
     target = f"{mmc}@@1M"
     with tempfile.TemporaryDirectory() as tmp:
@@ -135,45 +200,84 @@ def stage_image(mmc, rebuild=False):
                 b"SLOT0=NEXTFS.PRL,DYNAMIC\r\n"
                 b"SLOT1=\r\nSLOT2=\r\nSLOT3=\r\n"
             )
-        upper83 = os.path.join(tmp, "UPPER83.TXT")
-        lower83 = os.path.join(tmp, "lower83.txt")
-        lfn_file = os.path.join(tmp, "longfilename_test.txt")
-        up_nested = os.path.join(tmp, "UFILE.TXT")
-        low_nested = os.path.join(tmp, "LFILE.TXT")
-        with open(upper83, "wb") as fp:
-            fp.write(b"Uppercase 8.3 fixture\r\n")
-        with open(lower83, "wb") as fp:
-            fp.write(b"Lowercase 8.3 fixture\r\n")
-        with open(lfn_file, "wb") as fp:
-            fp.write(b"Long filename fixture (> 8.3)\r\n")
-        with open(up_nested, "wb") as fp:
-            fp.write(UP_FILE_CONTENT.encode("ascii") + b"\r\n")
-        with open(low_nested, "wb") as fp:
-            fp.write(LOW_FILE_CONTENT.encode("ascii") + b"\r\n")
-
         mtools_capture("mmd", "-D", "s", "-i", target, "::/STAGE")
         for src in [SE_NEXT] + plugin_files + [plugin_cfg]:
             ns.mtools("mcopy", "-o", "-i", target, src, "::/STAGE/")
 
-        ns.mtools("mcopy", "-o", "-i", target, upper83, "::/UPPER83.TXT")
-        ns.mtools("mcopy", "-o", "-i", target, lower83, "::/lower83.txt")
-        ns.mtools(
-            "mcopy", "-o", "-i", target, lfn_file, "::/longfilename_test.txt"
-        )
-        mtools_capture("mmd", "-D", "s", "-i", target, "::/UPDIR")
-        ns.mtools("mcopy", "-o", "-i", target, up_nested, "::/UPDIR/UFILE.TXT")
-        mtools_capture("mmd", "-D", "s", "-i", target, "::/lowdir")
-        ns.mtools(
-            "mcopy", "-o", "-i", target, low_nested, "::/lowdir/LFILE.TXT"
-        )
+        if need_import:
+            upper83 = os.path.join(tmp, "UPPER83.TXT")
+            lower83 = os.path.join(tmp, "lower83.txt")
+            lfn_file = os.path.join(tmp, "longfilename_test.txt")
+            trunc_file = os.path.join(tmp, LONG_TRUNC_FILE)
+            up_nested = os.path.join(tmp, "UFILE.TXT")
+            low_nested = os.path.join(tmp, "LFILE.TXT")
+            proj_nested = os.path.join(tmp, "project_notes_v2.txt")
+            page2_a = os.path.join(tmp, "page2_alpha_lfn.txt")
+            page2_z = os.path.join(tmp, PAGE2_TAIL_FILE)
+            with open(upper83, "wb") as fp:
+                fp.write(b"Uppercase 8.3 fixture\r\n")
+            with open(lower83, "wb") as fp:
+                fp.write(b"Lowercase 8.3 fixture\r\n")
+            with open(lfn_file, "wb") as fp:
+                fp.write(b"Long filename fixture (> 8.3)\r\n")
+            with open(trunc_file, "wb") as fp:
+                fp.write(b"Over-23-char LFN fixture\r\n")
+            with open(up_nested, "wb") as fp:
+                fp.write(UP_FILE_CONTENT.encode("ascii") + b"\r\n")
+            with open(low_nested, "wb") as fp:
+                fp.write(LOW_FILE_CONTENT.encode("ascii") + b"\r\n")
+            with open(proj_nested, "wb") as fp:
+                fp.write(PROJ_FILE_CONTENT.encode("ascii") + b"\r\n")
+            with open(page2_a, "wb") as fp:
+                fp.write(b"Page 2 overflow helper\r\n")
+            with open(page2_z, "wb") as fp:
+                fp.write(b"Page 2 tail LFN fixture\r\n")
+
+            ns.mtools("mcopy", "-o", "-i", target, upper83, "::/UPPER83.TXT")
+            ns.mtools("mcopy", "-o", "-i", target, lower83, "::/lower83.txt")
+            ns.mtools(
+                "mcopy", "-o", "-i", target, lfn_file,
+                "::/longfilename_test.txt",
+            )
+            ns.mtools(
+                "mcopy", "-o", "-i", target, trunc_file,
+                f"::/{LONG_TRUNC_FILE}",
+            )
+            ns.mtools(
+                "mcopy", "-o", "-i", target, page2_a,
+                "::/page2_alpha_lfn.txt",
+            )
+            ns.mtools(
+                "mcopy", "-o", "-i", target, page2_z, f"::/{PAGE2_TAIL_FILE}"
+            )
+            for idx in range(1, 13):
+                filler = os.path.join(tmp, f"MFILE{idx:02d}.TXT")
+                with open(filler, "wb") as fp:
+                    fp.write(f"Batch filler {idx}\r\n".encode("ascii"))
+                ns.mtools(
+                    "mcopy", "-o", "-i", target, filler,
+                    f"::/MFILE{idx:02d}.TXT",
+                )
+            mtools_capture("mmd", "-D", "s", "-i", target, "::/UPDIR")
+            ns.mtools(
+                "mcopy", "-o", "-i", target, up_nested, "::/UPDIR/UFILE.TXT"
+            )
+            mtools_capture("mmd", "-D", "s", "-i", target, "::/lowdir")
+            ns.mtools(
+                "mcopy", "-o", "-i", target, low_nested, "::/lowdir/LFILE.TXT"
+            )
+            mtools_capture("mmd", "-D", "s", "-i", target, "::/MyProjectsDir")
+            ns.mtools(
+                "mcopy", "-o", "-i", target, proj_nested,
+                "::/MyProjectsDir/project_notes_v2.txt",
+            )
 
     rc, mdir_out = mtools_capture("mdir", "-i", target, "::/")
     if rc != 0:
         print(f"[-] Step 1: mdir inspection failed. Buffer: {mdir_out!r}",
               flush=True)
         return None
-    for marker in ("UPPER83", "lower83", "longfilename_test.txt",
-                   "UPDIR", "lowdir"):
+    for marker in fixtures_needed:
         if marker not in mdir_out:
             print(f"[-] Step 1: Fixture {marker!r} missing from FAT image. "
                   f"Buffer: {mdir_out[-300:]!r}", flush=True)
@@ -185,7 +289,7 @@ def capture_c_pages(emu, bdos_err):
     """Capture all pages of the DRIVE C:/ Open File listing."""
     pages = []
     ok, page1 = emu.wait_for(
-        ["DRIVE C:/", "UPPER83.TXT"], 40, poll=3, abort_on=bdos_err
+        ["DRIVE C:/", "longfilename_test.txt"], 40, poll=3, abort_on=bdos_err
     )
     if not ok:
         return False, page1, pages
@@ -193,13 +297,27 @@ def capture_c_pages(emu, bdos_err):
     m = re.search(r"Page\s+(\d+)\s*/\s*(\d+)", page1)
     total_pages = int(m.group(2)) if m else 1
     for pnum in range(2, total_pages + 1):
-        emu.press_ctrl("n")
-        ok_p, txt_p = emu.wait_for(
-            f"Page {pnum}/", 20, poll=2, abort_on=bdos_err
-        )
+        ok_p = False
+        txt_p = ""
+        for _ in range(2):
+            press_pgdn(emu)
+            ok_p, txt_p = emu.wait_for(
+                f"Page {pnum}/", 15, poll=2, abort_on=bdos_err
+            )
+            if ok_p:
+                break
         pages.append(txt_p)
         if not ok_p:
             break
+    if total_pages > 1:
+        for _ in range(total_pages - 1):
+            for _ in range(2):
+                press_pgup(emu)
+                ok_back, _ = emu.wait_for(
+                    "Page 1/", 15, poll=2, abort_on=bdos_err
+                )
+                if ok_back:
+                    break
     return True, "\n".join(pages), pages
 
 
@@ -287,6 +405,8 @@ def run_test(mmc, port, rebuild=False, keep_shots=False):
         has_lower83_exact = "lower83.txt" in combined
         has_lower83_upper = "LOWER83.TXT" in combined
         has_lfn_full = "longfilename_test.txt" in combined
+        has_lfn_trunc = LONG_TRUNC_DISP in combined
+        has_lfn_dir = "MyProjectsDir/" in combined
         has_lfn_short = "LONGFI~1.TXT" in upper_combined
         has_contrib_short = "CONTRI~1.MD" in upper_combined
         has_updir = "UPDIR/" in upper_combined
@@ -303,6 +423,10 @@ def run_test(mmc, port, rebuild=False, keep_shots=False):
               flush=True)
         print(f"    longfilename_test.txt (LFN)    : {has_lfn_full}",
               flush=True)
+        print(f"    {LONG_TRUNC_DISP} (trunc): {has_lfn_trunc}",
+              flush=True)
+        print(f"    MyProjectsDir/ (LFN dir)       : {has_lfn_dir}",
+              flush=True)
         print(f"    LONGFI~1.TXT (8.3 alias)       : {has_lfn_short}",
               flush=True)
         print(f"    CONTRI~1.MD (8.3 alias)        : {has_contrib_short}",
@@ -312,36 +436,104 @@ def run_test(mmc, port, rebuild=False, keep_shots=False):
         print(f"    Stock lowercase dirs visible   : {stock_seen} "
               f"(of {list(STOCK_LOWER_DIRS)})", flush=True)
 
-        # Step 6: Enter lowercase directory lowdir/ -> verify ../ and LFILE.TXT
-        print("[*] Step 6: Entering lowdir/ to verify ../ and LFILE.TXT, "
-              "then returning via '..'...", flush=True)
+        # Step 6: Select MyProjectsDir/ via [TAB]+arrows, verify nested LFN
+        print("[*] Step 6: Selecting MyProjectsDir/ via [TAB]+arrows, "
+              "verifying nested LFN and [TAB] open...", flush=True)
+        pos = find_grid_cell(pages[0], "MyProjectsDir/")
+        if pos is None:
+            return fail_step(
+                6, "MyProjectsDir/ cell coordinates not found on Page 1",
+                pages[0], emu
+            )
+        target_row, target_col = pos
+        emu.press_ctrl("i")
+        time.sleep(0.8)
+        for _ in range(target_row):
+            press_down_arrow(emu)
+        for _ in range(target_col):
+            press_right_arrow(emu)
+        ok_sel, txt_sel = emu.wait_for(
+            "MYPROJ~1/", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok_sel:
+            return fail_step(
+                6, f"[TAB]+({target_row},{target_col}) on MyProjectsDir/ did "
+                "not auto-fill MYPROJ~1/", txt_sel, emu
+            )
+        emu.press_key(13)
+        ok_mp, txt_mp = emu.wait_for(
+            ["../", "project_notes_v2.txt"], 30, poll=3, abort_on=bdos_err
+        )
+        if not ok_mp:
+            return fail_step(
+                6, "Entering MyProjectsDir/ via [TAB]+Enter did not show "
+                "../ and project_notes_v2.txt", txt_mp, emu
+            )
+        emu.press_ctrl("i")
+        time.sleep(0.8)
+        press_right_arrow(emu)
+        ok_tab, txt_tab = emu.wait_for(
+            "PROJEC~1.TXT", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok_tab:
+            return fail_step(
+                6, "[TAB]+Right on project_notes_v2.txt did not auto-fill "
+                "PROJEC~1.TXT", txt_tab, emu
+            )
+        emu.press_key(13)
+        ok_open_lfn, txt_open_lfn = emu.wait_for(
+            PROJ_FILE_CONTENT, 30, poll=3, abort_on=bdos_err
+        )
+        if not ok_open_lfn:
+            return fail_step(
+                6, "[TAB]+Enter failed to open nested LFN file",
+                txt_open_lfn, emu
+            )
+        print("[+] Step 6: MyProjectsDir/ [TAB] entry, nested LFN listing, "
+              "and [TAB]+Right+Enter open verified.", flush=True)
+
+        # Step 7: Re-open browser, verify lowdir/ -> ../ -> C:/ & direct open
+        print("[*] Step 7: Testing lowdir/ -> ../ -> C:/ traversal and "
+              "direct open of UPDIR/UFILE.TXT and lowdir/LFILE.TXT...",
+              flush=True)
+        emu.press_ctrl("o")
+        ok_re0, txt_re0 = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok_re0:
+            return fail_step(
+                7, "Open browser failed after LFN file open", txt_re0, emu
+            )
+        for _ in range(3):
+            emu.press_backspace()
+        emu.type_line("C:")
+        ok_c0, txt_c0 = emu.wait_for(
+            ["DRIVE C:/", "longfilename_test.txt"],
+            30, poll=3, abort_on=bdos_err
+        )
+        if not ok_c0:
+            return fail_step(7, "Failed returning to C:/ root", txt_c0, emu)
         emu.type_line("lowdir/")
         ok_ld, txt_ld = emu.wait_for(
             ["../", "LFILE.TXT"], 30, poll=3, abort_on=bdos_err
         )
         if not ok_ld:
             return fail_step(
-                6, "Entering lowdir/ did not list ../ and LFILE.TXT",
+                7, "Entering lowdir/ did not list ../ and LFILE.TXT",
                 txt_ld, emu
             )
-        # Clear preloaded "C:" prefix so relative ".." navigates to parent
         for _ in range(3):
             emu.press_backspace()
         emu.type_line("..")
         ok_updir_back, txt_back = emu.wait_for(
-            ["DRIVE C:/", "UPPER83.TXT"], 30, poll=3, abort_on=bdos_err
+            ["DRIVE C:/", "longfilename_test.txt"],
+            30, poll=3, abort_on=bdos_err
         )
         if not ok_updir_back:
             return fail_step(
-                6, "Parent '..' navigation back to DRIVE C:/ failed",
+                7, "Parent '..' navigation back to DRIVE C:/ failed",
                 txt_back, emu
             )
-        print("[+] Step 6: Subdirectory traversal (lowdir/ -> ../ -> C:/) "
-              "verified.", flush=True)
-
-        # Step 7: Check direct DOS_OPEN inside uppercase & lowercase subdirs
-        print("[*] Step 7: Testing direct open of UPDIR/UFILE.TXT and "
-              "lowdir/LFILE.TXT...", flush=True)
         emu.type_line("UPDIR/UFILE.TXT")
         ok_up, txt_up = emu.wait_for(
             UP_FILE_CONTENT, 30, poll=3, abort_on=bdos_err
@@ -365,22 +557,27 @@ def run_test(mmc, port, rebuild=False, keep_shots=False):
             return fail_step(
                 7, "Failed to open C:/lowdir/LFILE.TXT", txt_low, emu
             )
-        print("[+] Step 7: Direct open verified for UPDIR/UFILE.TXT and "
-              "lowdir/LFILE.TXT.", flush=True)
+        print("[+] Step 7: Traversal (lowdir/ -> ../ -> C:/) and direct open "
+              "verified.", flush=True)
 
         defects = []
         if not has_upper83:
             defects.append("uppercase 8.3 file UPPER83.TXT missing")
         if not has_lower83_exact and not has_lower83_upper:
             defects.append("lowercase 8.3 file lower83.txt missing")
-        if not has_lfn_short and not has_lfn_full:
-            defects.append("LFN file longfilename_test.txt (LONGFI~1.TXT) "
+        if not has_lfn_full:
+            defects.append("LFN file longfilename_test.txt not shown verbatim")
+        if not has_lfn_trunc:
+            defects.append(f"truncated LFN {LONG_TRUNC_DISP} missing")
+        if not has_lfn_dir:
+            defects.append("LFN directory MyProjectsDir/ not shown verbatim")
+        if len(pages) < 2 or PAGE2_TAIL_FILE not in combined:
+            defects.append(f"3-col multi-page Page 2/2 ({PAGE2_TAIL_FILE}) "
                            "missing")
         if not has_updir:
             defects.append("uppercase directory UPDIR/ missing from C: listing")
-        if "WORDCNT.OVL" not in upper_combined:
-            defects.append("multi-batch tail entry WORDCNT.OVL missing "
-                           "(>32 entries)")
+        if "MFILE12.TXT" not in upper_combined:
+            defects.append("batch filler entry MFILE12.TXT missing")
         if not has_lowdir:
             defects.append("lowercase directory lowdir/ missing from C: "
                            "listing")

@@ -73,7 +73,11 @@ DOS_CLOSE		EQU	0109H
 DOS_READ		EQU	0112H
 DOS_WRITE		EQU	0115H
 DOS_CATALOG		EQU	011EH
+IDE_GET_LFN		EQU	01B7H
 
+VFS_FLAG_LFN		EQU	01H
+CAT_LFN_STRIDE		EQU	24		; 23 visible chars + NUL
+CAT_LFN_TMP_OFF		EQU	640		; LFN tmp in ACTIVE_LINE_BUF
 CAT_BATCH_SIZE		EQU	32
 CAT_BUF_ENTRIES		EQU	CAT_BATCH_SIZE + 1	; 33 entries (429 bytes)
 
@@ -507,9 +511,14 @@ VFS_LIST_DIR:
 	CALL	NORMALIZE_DRV_UNIT
 	LD	(CAT_DRV_IDX),A
 
+	; Read VFS_REQ_FLAGS at +3 (bit 0 = VFS_FLAG_LFN)
+	INC	HL
+	INC	HL			; +3: req->flags
+	LD	A,(HL)
+	AND	VFS_FLAG_LFN
+	LD	(CAT_LFN_ENABLED),A
+
 	; Read buffer pointer at +6
-	INC	HL
-	INC	HL
 	INC	HL
 	INC	HL
 	INC	HL			; +6: req->buffer
@@ -535,6 +544,19 @@ VLD_USE_DEF_MAX:
 	LD	A,255
 VLD_GOT_MAX:
 	LD	(CAT_MAX_ENTRIES),A
+
+	; Read parallel LFN buffer pointer at +12 (VFS_REQ_START_LINE)
+	LD	A,(CAT_LFN_ENABLED)
+	OR	A
+	JR	Z,VLD_NO_LFN_PTR
+	LD	HL,(REQ_PKT_PTR)
+	LD	DE,12
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(CAT_LFN_OUT_PTR),DE
+VLD_NO_LFN_PTR:
 	XOR	A
 	LD	(CAT_CUR_COUNT),A
 	LD	(CAT_HAS_WILDCARD),A
@@ -563,6 +585,23 @@ VLD_SYNTH_PARENT:
 	LD	BC,13
 	LDIR
 	LD	(CAT_OUT_PTR),DE
+	LD	A,(CAT_LFN_ENABLED)
+	OR	A
+	JR	Z,VLD_SP_DONE
+	; Emit "../\0" into parallel 24-byte LFN display slot
+	LD	HL,(CAT_LFN_OUT_PTR)
+	LD	(HL),'.'
+	INC	HL
+	LD	(HL),'.'
+	INC	HL
+	LD	(HL),'/'
+	INC	HL
+	LD	(HL),0
+	LD	HL,(CAT_LFN_OUT_PTR)
+	LD	DE,CAT_LFN_STRIDE
+	ADD	HL,DE
+	LD	(CAT_LFN_OUT_PTR),HL
+VLD_SP_DONE:
 	LD	A,1
 	LD	(CAT_CUR_COUNT),A
 
@@ -585,7 +624,11 @@ VLD_START_CAT:
 	LD	(HL),0
 	LDIR
 
-	; Set CAT_FILESPEC_PTR to CAT_BUF_PTR + 512
+	; Set CAT_FILESPEC_PTR to CAT_BUF_PTR + 512, LFN tmp at +640
+	LD	HL,(CAT_BUF_PTR)
+	LD	DE,CAT_LFN_TMP_OFF
+	ADD	HL,DE
+	LD	(CAT_LFN_TMP_PTR),HL
 	LD	HL,(CAT_BUF_PTR)
 	LD	DE,512
 	ADD	HL,DE
@@ -700,15 +743,16 @@ VLD_REQ_BATCH:
 	;   DE = Pointer to catalog buffer (Entry 0 at CAT_BUF_PTR)
 	;   HL = Pointer to filespec string (CAT_FILESPEC_PTR)
 	;   B  = CAT_BUF_ENTRIES (33 entries: Entry 0 parameter + 32 entries)
-	;   C  = Search flags (bit 0 = system files, bit 2 = include dirs -> 5)
+	;   C  = Search flags (bit 0=sys, bit 1=LFN flag, bit 2=dirs -> 7)
 	;   IY = DOS_CATALOG ($011E)
 	LD	DE,(CAT_BUF_PTR)
 	LD	HL,(CAT_FILESPEC_PTR)
-	LD	C,5
+	LD	C,7
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
 	JP	NC,VLD_CHECK_EMPTY
+	LD	(CAT_DIR_HANDLE),HL	; Save directory handle for IDE_GET_LFN
 
 VLD_PROCESS_BATCH:
 	; DOS_CATALOG returns Carry=1 on success.
@@ -799,6 +843,15 @@ VLD_CP_EXT_LOOP:
 	INC	DE
 	LD	(CAT_OUT_PTR),DE
 
+	; Populate parallel 24-byte LFN display slot when requested
+	LD	A,(CAT_LFN_ENABLED)
+	OR	A
+	JR	Z,VLD_NO_LFN_SLOT
+	POP	HL			; HL = raw 13-byte catalog entry
+	PUSH	HL
+	CALL	VLD_EMIT_LFN
+VLD_NO_LFN_SLOT:
+
 	; Increment count
 	LD	HL,CAT_CUR_COUNT
 	INC	(HL)
@@ -859,6 +912,169 @@ VLD_CHECK_EMPTY:
 
 STR_PARENT_DIR_REC:
 	DB	"..      /   ",0
+
+;------------------------------------------------------------------------------
+; VLD_EMIT_LFN: Populate 24-byte display name slot for current catalog entry
+; Inputs:
+;   HL = Pointer to raw 13-byte entry inside CAT_BUF_PTR
+;   CAT_DIR_SEP = '/' for directory, '.' for file
+;   CAT_OUT_PTR = Points 13 bytes past the just-emitted 8.3 record
+; Outputs:
+;   24-byte null-terminated display name written at CAT_LFN_OUT_PTR;
+;   CAT_LFN_OUT_PTR advanced by CAT_LFN_STRIDE (24).
+; Preserves:
+;   IX
+;------------------------------------------------------------------------------
+VLD_EMIT_LFN:
+	; Check bit 7 of byte 6 (NextZXOS LFN availability flag from C=7)
+	PUSH	HL
+	LD	DE,6
+	ADD	HL,DE
+	BIT	7,(HL)
+	POP	HL			; HL = raw 13-byte entry ptr
+	JR	Z,VEL_FALLBACK_83
+
+	; Query IDE_GET_LFN ($01B7) via USERF C=1
+	PUSH	IX
+	EX	DE,HL			; DE = raw 13-byte entry in CAT_BUF_PTR
+	LD	HL,(CAT_FILESPEC_PTR)	; HL = filespec used in DOS_CATALOG
+	LD	BC,(CAT_LFN_TMP_PTR)	; BC = 261-byte LFN destination
+	LD	IX,(CAT_DIR_HANDLE)	; IX = directory handle from HL
+	LD	IY,IDE_GET_LFN
+	CALL	CALL_USERF_GATE
+	POP	IX
+	JR	NC,VEL_FALLBACK_83
+
+	; Measure $FF-terminated LFN length (capped at 24 -> >23 triggers trunc)
+	LD	HL,(CAT_LFN_TMP_PTR)
+	LD	B,0
+VEL_LEN_LOOP:
+	LD	A,(HL)
+	CP	0FFH
+	JR	Z,VEL_LEN_DONE
+	OR	A
+	JR	Z,VEL_LEN_DONE
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	24
+	JR	C,VEL_LEN_LOOP
+VEL_LEN_DONE:
+	LD	A,B
+	OR	A
+	JR	Z,VEL_FALLBACK_83
+
+	; Determine visible char budget C (23 for files, 22 for dirs + '/')
+	LD	C,23
+	LD	A,(CAT_DIR_SEP)
+	CP	'/'
+	JR	NZ,VEL_BUDGET_OK
+	LD	C,22
+VEL_BUDGET_OK:
+	LD	HL,(CAT_LFN_TMP_PTR)
+	LD	DE,(CAT_LFN_OUT_PTR)
+	LD	A,C
+	CP	B			; Carry set if B > C (needs truncation)
+	JR	C,VEL_TRUNC_COPY
+
+	; Fits cleanly without truncation: copy B chars
+	CALL	VEL_COPY_SANITIZED
+	JR	VEL_APPEND_DIR_TERM
+
+VEL_TRUNC_COPY:
+	; Exceeds budget: copy (C - 2) chars then ".."
+	LD	A,C
+	SUB	2
+	LD	B,A
+	CALL	VEL_COPY_SANITIZED
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+
+VEL_APPEND_DIR_TERM:
+	LD	A,(CAT_DIR_SEP)
+	CP	'/'
+	JR	NZ,VEL_TERM_ONLY
+	LD	(DE),A
+	INC	DE
+VEL_TERM_ONLY:
+	XOR	A
+	LD	(DE),A
+	JR	VEL_ADVANCE_PTR
+
+; Copy B bytes from HL to DE, replacing non-printable bytes with '?'
+VEL_COPY_SANITIZED:
+	LD	A,(HL)
+	CP	20H
+	JR	C,VEL_CS_BAD
+	CP	7FH
+	JR	C,VEL_CS_OK
+VEL_CS_BAD:
+	LD	A,'?'
+VEL_CS_OK:
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VEL_COPY_SANITIZED
+	RET
+
+VEL_FALLBACK_83:
+	; Format clean 8.3 string from the just-emitted record (CAT_OUT_PTR-13)
+	LD	HL,(CAT_OUT_PTR)
+	LD	DE,13
+	OR	A
+	SBC	HL,DE			; HL = 13-byte 8.3 record
+	LD	DE,(CAT_LFN_OUT_PTR)
+	LD	B,8
+VEL_F83_NAME:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,VEL_F83_NSP
+	LD	(DE),A
+	INC	DE
+VEL_F83_NSP:
+	INC	HL
+	DJNZ	VEL_F83_NAME
+
+	; Byte 8 is '/' (dir) or '.' (file)
+	LD	A,(HL)
+	CP	'/'
+	JR	NZ,VEL_F83_EXT
+	LD	(DE),A
+	INC	DE
+	JR	VEL_F83_DONE
+
+VEL_F83_EXT:
+	INC	HL			; Skip '.'
+	LD	A,(HL)
+	CP	' '
+	JR	Z,VEL_F83_DONE
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+VEL_F83_ELOOP:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,VEL_F83_ESP
+	LD	(DE),A
+	INC	DE
+VEL_F83_ESP:
+	INC	HL
+	DJNZ	VEL_F83_ELOOP
+
+VEL_F83_DONE:
+	XOR	A
+	LD	(DE),A
+
+VEL_ADVANCE_PTR:
+	LD	HL,(CAT_LFN_OUT_PTR)
+	LD	DE,CAT_LFN_STRIDE
+	ADD	HL,DE
+	LD	(CAT_LFN_OUT_PTR),HL
+	RET
 
 ;------------------------------------------------------------------------------
 ; VFS_LOAD_FILE: Load NextZXOS file into host editor document
@@ -1352,6 +1568,10 @@ CAT_BATCH_COUNT:	DB	0
 CAT_DIR_SEP:		DB	0
 CAT_FILESPEC_PTR:	DW	0
 CAT_HAS_WILDCARD:	DB	0
+CAT_LFN_ENABLED:	DB	0
+CAT_LFN_OUT_PTR:	DW	0
+CAT_LFN_TMP_PTR:	DW	0
+CAT_DIR_HANDLE:		DW	0
 
 LOAD_LINE_NUM:		DW	0
 LOAD_LINE_POS:		DW	0
