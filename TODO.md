@@ -4044,10 +4044,11 @@ have been resolved and archived.
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
 - **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
-  29 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+  30 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
   2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34,
-  2.2.35, 2.2.36 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
+  2.2.35, 2.2.36, 2.2.37 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6
+  Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -4874,6 +4875,44 @@ have been resolved and archived.
         `pulse.map`, `sndfile.map`).
       - Verified: `make test-next` runs live headless ZEsarUX execution of
         `SE.NEX` (`TBBlue`) and passes 100%.
+  - [x] **Bug 2.2.37: `NEXTFS.PRL` `DOS_CATALOG` Omits All Subdirectories on
+    NextZXOS `C:` Drive, Breaks `..` Parent Synthesis, and Truncates >32
+    Entries [FIXED]**:
+    - *Hardware / Platform*: ZX Spectrum Next / NextCPM (`SE_NEXT.COM` +
+      `NEXTFS.PRL`).
+    - *Reference*: `plugins/nextfs.asm` (`VFS_LIST_DIR`, `VLD_SYNTH_PARENT`,
+      `VLD_REQ_BATCH`, `VLD_PROCESS_BATCH`);
+      `tests/test_nextfs_dir_listing.py`.
+    - *Symptom*: Opening Drive `C:` in `SE_NEXT.COM`'s Open File browser
+      displayed only uppercase 8.3 filenames (`CONTRI~1.MD`, `LONGFI~1.TXT`,
+      etc.) and hid every subdirectory (both lowercase NextZXOS dirs such as
+      `demos`, `docs`, `nextzxos`, `lowdir` and uppercase dirs such as
+      `UPDIR`, `STAGE`, `SUBDIR`), even though direct `DOS_OPEN` of files
+      inside those subdirectories succeeded.
+    - *Root Cause*:
+      1. `VLD_REQ_BATCH` called NextZXOS `DOS_CATALOG` (`$011E`) with
+         `LD C,1` (bit 0 = include system files only) instead of setting
+         NextZXOS bit 2 (`0x04` = include directories -> `C = 5`).
+      2. `VLD_SYNTH_PARENT` swapped `HL` and `DE` before `LDIR`, copying
+         buffer contents over `STR_PARENT_DIR_REC` in Far RAM instead of
+         emitting `..      /   \0` into `DIR_NAMES_BUF`.
+      3. `VLD_PROCESS_BATCH` treated returned `B` as new-entry count instead
+         of completed entries including Entry 0 (`1..CAT_BUF_ENTRIES`),
+         stopping before `VLD_BATCH_DONE` at 32 entries.
+    - *Resolution*:
+      - Updated `VLD_REQ_BATCH` to pass `LD C,5` (`0x01 | 0x04`) so NextZXOS
+        `DOS_CATALOG` returns all subdirectories (marked by bit 7 of byte 7).
+      - Fixed `VLD_SYNTH_PARENT` `LDIR` direction (`HL=STR_PARENT_DIR_REC`,
+        `DE=(CAT_OUT_PTR)`, update `(CAT_OUT_PTR),DE`).
+      - Adjusted `VLD_PROCESS_BATCH` to treat `B < 2` as end-of-catalog and
+        iterate `B - 1` (`1..32`) new entries so >32-entry directories
+        paginate across batches cleanly.
+      - Added live headless ZEsarUX regression suite
+        `tests/test_nextfs_dir_listing.py` verifying all 33 `C:/` entries
+        (including lowercase `demos/`, `docs/`, `dot/`, `games/`, `nextzxos/`,
+        `sys/`, `lowdir/`, uppercase `UPDIR/`, and 33rd entry `WORDCNT.OVL`),
+        `lowdir/` -> `../` -> `C:/` traversal, and nested file opens (PASS in
+        `167.04s`).
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and
