@@ -558,11 +558,11 @@ VLD_GOT_MAX:
 
 VLD_SYNTH_PARENT:
 	; Emit "..      /   \0" into output buffer
-	LD	HL,(CAT_OUT_PTR)
-	LD	DE,STR_PARENT_DIR_REC
+	LD	HL,STR_PARENT_DIR_REC
+	LD	DE,(CAT_OUT_PTR)
 	LD	BC,13
 	LDIR
-	LD	(CAT_OUT_PTR),HL
+	LD	(CAT_OUT_PTR),DE
 	LD	A,1
 	LD	(CAT_CUR_COUNT),A
 
@@ -700,11 +700,11 @@ VLD_REQ_BATCH:
 	;   DE = Pointer to catalog buffer (Entry 0 at CAT_BUF_PTR)
 	;   HL = Pointer to filespec string (CAT_FILESPEC_PTR)
 	;   B  = CAT_BUF_ENTRIES (33 entries: Entry 0 parameter + 32 entries)
-	;   C  = Search flags (1 = include system files)
+	;   C  = Search flags (bit 0 = system files, bit 2 = include dirs -> 5)
 	;   IY = DOS_CATALOG ($011E)
 	LD	DE,(CAT_BUF_PTR)
 	LD	HL,(CAT_FILESPEC_PTR)
-	LD	C,1
+	LD	C,5
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
@@ -712,10 +712,12 @@ VLD_REQ_BATCH:
 
 VLD_PROCESS_BATCH:
 	; DOS_CATALOG returns Carry=1 on success.
-	; B = entries returned in this batch (0..CAT_BATCH_SIZE)
+	; B = completed entries in buffer including Entry 0 (1..CAT_BUF_ENTRIES)
 	LD	A,B
-	OR	A
-	JP	Z,VLD_FINISH
+	CP	2
+	JP	C,VLD_FINISH
+	DEC	A			; New entries = B - 1 (1..32)
+	LD	B,A
 	LD	(CAT_BATCH_COUNT),A
 
 	; Returned catalog entries start at Entry 1 (CAT_BUF_PTR + 13)
