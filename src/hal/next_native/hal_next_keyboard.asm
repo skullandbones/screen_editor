@@ -6,8 +6,8 @@
 ;   translation for Profile 3 (Native ZX Spectrum Next / NextZXOS).
 ;   Directly scans the 8x5 Sinclair keyboard matrix (ports 0xFEFE..0x7FFE)
 ;   without relying on Sinclair ROM system variables or interrupts.
-;   Supports dedicated arrow keys, Edit (ESC), Break (Ctrl+C), Delete, and
-;   Next keyboard layouts.
+;   Supports dedicated arrow keys, Break (ESC), Edit (Ctrl+W), Delete (BS),
+;   EXTEND+Delete (DEL), True/Inv Video, Graph, and Next keyboard layouts.
 ;
 ; Part of SE.COM / ZX Spectrum Next Modular Screen Editor Architecture
 ;==============================================================================
@@ -44,7 +44,6 @@ NEXT_CAPS_LOCK_FLAG:	DB	0	; 1 when Caps Lock is active
 ;------------------------------------------------------------------------------
 HAL_KEYBOARD_INIT:
 	XOR A
-	LD (SYSVAR_LAST_K),A
 	LD (KEY_SEQ_LEN),A
 HKI_WAIT_RELEASE:
 	CALL HKP_POLL_HARDWARE
@@ -183,6 +182,11 @@ HKG_WAIT_LOOP:
 	CALL HKP_POLL_HARDWARE
 	JR Z,HKG_WAIT_LOOP
 
+	; Hardware membrane chord settle debounce (~11ms @ 28MHz)
+	CALL HKG_DEBOUNCE_DELAY
+	CALL HKP_POLL_HARDWARE
+	JR Z,HKG_WAIT_LOOP
+
 	; Check Caps Shift (Row 0, bit 0 == 0)
 	LD BC,0FEFEH
 	IN A,(C)
@@ -267,15 +271,22 @@ HKG_BIT_FOUND:
 	LD A,D
 	AND E
 	JR Z,HKG_NOT_EXTEND
-	; EXTEND mode (Caps Shift + Symbol Shift): decode a..z -> Ctrl+A..Z
+	; EXTEND mode (Caps Shift + Symbol Shift):
+	;   '0' (EXTEND+DELETE) -> 0x7F (forward DEL / delete block)
+	;   'a'..'z'            -> Ctrl+A..Z (0x01..0x1A)
 	LD HL,KEY_TABLE_UNSHIFTED
 	ADD HL,BC
 	LD A,(HL)
+	CP '0'
+	JR Z,HKG_EXTEND_DEL
 	CP 'a'
 	JR C,HKG_EXTEND_FALLBACK
 	CP 'z'+1
 	JR NC,HKG_EXTEND_FALLBACK
 	SUB 060H			; 'a'..'z' -> 0x01..0x1A
+	JP HKG_RETURN_KEY
+HKG_EXTEND_DEL:
+	LD A,KEY_DELETE			; EXTEND+DELETE -> 0x7F (DEL)
 	JP HKG_RETURN_KEY
 HKG_EXTEND_FALLBACK:
 	LD HL,KEY_TABLE_SYMBOL
@@ -316,6 +327,9 @@ HKG_TOGGLE_CAPSLOCK:
 HKG_CAPS_REL_WAIT:
 	CALL HKP_POLL_HARDWARE
 	JR NZ,HKG_CAPS_REL_WAIT
+	CALL HKG_DEBOUNCE_DELAY
+	CALL HKP_POLL_HARDWARE
+	JR NZ,HKG_CAPS_REL_WAIT
 	JP HKG_WAIT_LOOP
 
 HKG_UNSHIFTED_CAPS:
@@ -337,6 +351,9 @@ HKG_LOOKUP:
 	ADD HL,BC
 	LD A,(HL)			; A = decoded keycode
 HKG_AFTER_LOOKUP:
+	; Ignore unmapped chords (0x00) cleanly without returning NUL
+	OR A
+	JR Z,HKG_CAPS_REL_WAIT
 
 	; Check if decoded key is an arrow key to map to ANSI VT100 sequence
 	CP KEY_CODE_LEFT
@@ -376,14 +393,31 @@ HKG_RETURN_KEY:
 	; Save decoded key in stack temp
 	PUSH AF
 
-	; Wait for physical key release (debounce)
+	; Wait for physical key release with settle debounce
 HKG_RELEASE_WAIT:
+	CALL HKP_POLL_HARDWARE
+	JR NZ,HKG_RELEASE_WAIT
+	CALL HKG_DEBOUNCE_DELAY
 	CALL HKP_POLL_HARDWARE
 	JR NZ,HKG_RELEASE_WAIT
 
 	POP AF
 	POP HL
 	POP DE
+	POP BC
+	RET
+
+;------------------------------------------------------------------------------
+; HKG_DEBOUNCE_DELAY: ~11ms settle delay at 28MHz for membrane switch chords
+;------------------------------------------------------------------------------
+HKG_DEBOUNCE_DELAY:
+	PUSH BC
+	LD BC,12000
+HKG_DEB_LOOP:
+	DEC BC
+	LD A,B
+	OR C
+	JR NZ,HKG_DEB_LOOP
 	POP BC
 	RET
 
@@ -427,7 +461,7 @@ KEY_TABLE_UNSHIFTED:
 	; Row 7: Space, Sym, M, N, B
 	DB	' ', 0, 'm', 'n', 'b'
 
-; Caps Shifted table (40 bytes)
+; Caps Shifted table (40 bytes) - matches NextCPM / SE_NEXT.COM (HELPNEXT.OVL)
 KEY_TABLE_CAPS:
 	; Row 0: Caps, Z, X, C, V
 	DB	0, 'Z', 'X', 'C', 'V'
@@ -435,33 +469,33 @@ KEY_TABLE_CAPS:
 	DB	'A', 'S', 'D', 'F', 'G'
 	; Row 2: Q, W, E, R, T
 	DB	'Q', 'W', 'E', 'R', 'T'
-	; Row 3: Edit(ESC), CapsLock, TrueVid(Tab), InvVid(PgUp), Left(Arrow)
-	DB	KEY_ESCAPE, KEY_CODE_CAPSLOCK, KEY_TAB, KEY_CTRL_U
+	; Row 3: Edit(^W), CapsLock, TrueVid(Tab), InvVid(PgUp), Left(Arrow)
+	DB	KEY_CTRL_W, KEY_CODE_CAPSLOCK, KEY_TAB, KEY_CTRL_U
 	DB	KEY_CODE_LEFT
-	; Row 4: Delete(Del), Graph(PgDn), Right, Up, Down
-	DB	KEY_DELETE, KEY_CTRL_V, KEY_CODE_RIGHT
+	; Row 4: Delete(Backspace 0x08), Graph(PgDn), Right, Up, Down
+	DB	KEY_BACKSPACE, KEY_CTRL_V, KEY_CODE_RIGHT
 	DB	KEY_CODE_UP, KEY_CODE_DOWN
 	; Row 5: P, O, I, U, Y
 	DB	'P', 'O', 'I', 'U', 'Y'
 	; Row 6: Enter, L, K, J, H
 	DB	13, 'L', 'K', 'J', 'H'
-	; Row 7: Break(Ctrl+C), Sym, M, N, B
-	DB	KEY_CTRL_C, 0, 'M', 'N', 'B'
+	; Row 7: Break(ESC 0x1B), Sym, M, N, B
+	DB	KEY_ESCAPE, 0, 'M', 'N', 'B'
 
-; Symbol Shifted table (40 bytes)
+; Symbol Shifted table (40 bytes) - standard ZX Spectrum Next ASCII legends
 KEY_TABLE_SYMBOL:
-	; Row 0: Caps, :, Ctrl+X, Ctrl+C, /
-	DB	0, ':', KEY_CTRL_X, KEY_CTRL_C, '/'
+	; Row 0: Caps, :, `, ?, /
+	DB	0, ':', 060H, '?', '/'
 	; Row 1: ~, |, \, {, }
 	DB	'~', '|', '\\', '{', '}'
-	; Row 2: Ctrl+Q, Ctrl+W, Ctrl+E, <, >
-	DB	KEY_CTRL_Q, KEY_CTRL_W, KEY_CTRL_E, '<', '>'
+	; Row 2: (unmapped Q/W/E), <, >
+	DB	0, 0, 0, '<', '>'
 	; Row 3: !, @, #, $, %
 	DB	'!', '@', '#', '$', '%'
-	; Row 4: _, ), (, 39, '&'
+	; Row 4: _, ), (, ', &
 	DB	'_', ')', '(', 39, '&'
-	; Row 5: ", ;, Tab, ], [
-	DB	'"', ';', KEY_TAB, ']', '['
+	; Row 5: ", ;, (unmapped I), ], [
+	DB	'"', ';', 0, ']', '['
 	; Row 6: Enter, =, +, -, ^
 	DB	13, '=', '+', '-', '^'
 	; Row 7: Space, Sym, ., ,, *

@@ -92,6 +92,7 @@ ASM_SRC_NEXT_CPM = src/se_next_cpm.asm
 
 TARGET_NEXT_NEX = SE.NEX
 TARGET_NEXT_DOT = .se
+TARGET_NEXT_HELLO = HELLO.NEX
 ASM_SRC_NEXT = src/se_next.asm
 
 TARGET_LINUX = se-linux
@@ -247,8 +248,8 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	sec-cpm se-py test-py test-linux se-rust test-rust test-pascal \
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
-	se-next-native test-next demo-next plugins plugins-linux git-com \
-	next-wifi crc32-com \
+	se-next-native hello-nex test-next demo-next plugins plugins-linux \
+	git-com next-wifi crc32-com \
 	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	check-security check-repo-security \
@@ -593,7 +594,8 @@ SE_CPM_DEPS = $(ASM_SRC) $(SE_ASM_CORE_DEPS) $(wildcard src/hal/cpm/*.asm)
 SE_NEXT_CPM_DEPS = $(ASM_SRC_NEXT_CPM) $(SE_ASM_CORE_DEPS) \
 	$(wildcard src/hal/next_cpm/*.asm)
 SE_NEXT_NAT_DEPS = $(ASM_SRC_NEXT) $(SE_ASM_CORE_DEPS) \
-	$(wildcard src/hal/next/*.asm)
+	$(wildcard src/hal/next_native/*.asm) tools/next_hello/font8x8.inc \
+	tools/build_nex.py
 
 $(TARGET): $(SE_CPM_DEPS)
 	@python3 tools/gen_se_version.py
@@ -622,6 +624,16 @@ $(TARGET_NEXT_DOT): $(SE_NEXT_NAT_DEPS)
 	$(Z80ASM) -DNEXT_DOT_COMMAND -b -m -s -o=dot_se.bin $(ASM_SRC_NEXT)
 	cp -f dot_se.bin $(TARGET_NEXT_DOT)
 	cp -f dot_se.bin SE
+
+hello-nex: $(TARGET_NEXT_HELLO)
+
+$(TARGET_NEXT_HELLO): tools/next_hello/hello.asm \
+	tools/next_hello/font8x8.inc tools/next_hello/build_hello_nex.py
+	@echo "==> Assembling $(TARGET_NEXT_HELLO) with z88dk-z80asm..."
+	$(Z80ASM) -b -m -s -o=tools/next_hello/hello.bin \
+		tools/next_hello/hello.asm
+	python3 tools/next_hello/build_hello_nex.py \
+		--bin tools/next_hello/hello.bin --out $(TARGET_NEXT_HELLO)
 
 check-ccp:
 	@echo "==> Auditing CCP preservation and page alignment margin..."
@@ -1231,8 +1243,8 @@ clean:
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
-		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM CRC32.COM \
-		NEXTWIFI.COM CPNETW.COM GITNEXT.COM \
+		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) $(TARGET_NEXT_HELLO) \
+		SE.nex GIT.COM CRC32.COM NEXTWIFI.COM CPNETW.COM GITNEXT.COM \
 		GREP.COM GREP.map GREP_BSS.bin \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
@@ -1251,6 +1263,8 @@ clean:
 		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.ir) \
 		$(CZ_FLT_OBJS:.OBJ=.s0) $(CZ_FLT_OBJS:.OBJ=.asm) \
 		tools/git_cpm/*.o tools/crc32_cpm/*.o tools/next_wifi/*.o \
+		tools/next_hello/hello.bin tools/next_hello/hello.o \
+		tools/next_hello/hello.map tools/next_hello/hello.sym \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \

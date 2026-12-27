@@ -105,10 +105,10 @@ standard terminal control keys map to the Next's compound hardware keys:
 - **`EXTEND` (`Extend Mode`) or `Caps Shift + Symbol Shift` = `Ctrl`**:
   Hold **`EXTEND`** (or **`Caps Shift + Symbol Shift`**) with a letter key
   (`A`–`Z`) to generate any `Ctrl+<Key>` command (`Ctrl+A` through `Ctrl+Z`).
-- **`EDIT` (`Caps Shift + 1`) = `ESC`**:
+- **`BREAK` (`Caps Shift + Space`) = `ESC`**:
   Returns to the Splash Screen or cancels active block selections and modals.
-- **`BREAK` (`Caps Shift + Space`) = `Ctrl+C`**:
-  Copies a marked block to the cursor position.
+- **`EDIT` (`Caps Shift + 1`) = `Ctrl+W`**:
+  Closes the active file and returns to the Splash Screen.
 - **`TRUE VIDEO` (`Caps Shift + 3`) or `EXTEND + I` = `Tab`**:
   Inserts tab spaces in the editor or toggles Exact/Insensitive case in
   Find/Replace modals (`SE_NEXT.COM` disambiguates `TRUE VIDEO` `0x13` from
@@ -117,9 +117,11 @@ standard terminal control keys map to the Next's compound hardware keys:
   Scrolls the document viewport or directory browser up one page (`0x15`).
 - **`GRAPH` (`Caps Shift + 9`) or `EXTEND + V` = `Page Down`**:
   Scrolls the document viewport or directory browser down one page (`0x16`).
-- **`DELETE` (`Caps Shift + 0`) = `Backspace` / `Delete`**:
-  Deletes the character left of the cursor (`EXTEND + H` = `Backspace`,
-  `EXTEND + D` = forward `Delete` or delete marked block).
+- **`DELETE` (`Caps Shift + 0`) = `Backspace` (`0x08`)**:
+  Deletes the character left of the cursor (`EXTEND + H` also performs
+  `Backspace`). **`EXTEND + DELETE`** (`CS + SS + 0`) emits `DEL` (`0x7F`)
+  and **`EXTEND + D`** (`Ctrl+D`) performs forward delete or marked block
+  deletion.
 - **Dedicated Arrow Keys (`Up`, `Down`, `Left`, `Right`)**:
   Move the cursor in all four directions (`SE_NEXT.COM` polls ULA matrix port
   `0x00FE` to disambiguate physical arrow keys from `Ctrl+F`, `Ctrl+A`,
@@ -133,16 +135,16 @@ standard terminal control keys map to the Next's compound hardware keys:
 | `Right Arrow`   | `Right` (`Caps Shift + 8`)         | Cursor Right 1 col|
 | `PgUp` (`^U`)   | `INV VIDEO` (`CS+4`) / `EXTEND+U`  | Page Up           |
 | `PgDn` (`^V`)   | `GRAPH` (`CS+9`) / `EXTEND+V`      | Page Down         |
-| `ESC`           | `EDIT` (`Caps Shift + 1`)          | Splash / Cancel   |
+| `ESC`           | `BREAK` (`Caps Shift + Space`)     | Splash / Cancel   |
 | `Enter`         | `Enter`                            | New line / Confirm|
 | `Backspace`     | `DELETE` (`Caps Shift + 0`) / `^H` | Delete char left  |
-| `Delete` (`^D`) | `EXTEND + D` (`CS + SS + D`)       | Delete char/block |
+| `Delete` (`^D`) | `EXTEND+DELETE` / `EXTEND+D`       | Delete char/block |
 | `Tab` (`^I`)    | `TRUE VIDEO` (`CS+3`) / `EXTEND+I` | Insert tab spaces |
 | `Ctrl+A` (`Home`)| `EXTEND + A` (`CS + SS + A`)      | Start of line     |
 | `Ctrl+B`        | `EXTEND + B` (`CS + SS + B`)       | Toggle block mode |
-| `Ctrl+C`        | `BREAK` (`CS + Space`) / `EXT + C` | Copy marked block |
+| `Ctrl+C`        | `EXTEND + C` (`CS + SS + C`)       | Copy marked block |
 | `Ctrl+D`        | `EXTEND + D` (`CS + SS + D`)       | Delete char/block |
-| `Ctrl+E` (`End`)| `EXTEND + E` (`Sym Shift + E`)     | End of line (End) |
+| `Ctrl+E` (`End`)| `EXTEND + E` (`CS + SS + E`)       | End of line (End) |
 | `Ctrl+F`        | `EXTEND + F` (`CS + SS + F`)       | Find text modal   |
 | `Ctrl+G`        | `EXTEND + G` (`CS + SS + G`)       | Bottom of file    |
 | `Ctrl+H`        | `EXTEND + H` (`CS + SS + H`)       | Backspace left    |
@@ -152,14 +154,14 @@ standard terminal control keys map to the Next's compound hardware keys:
 | `Ctrl+N`        | `EXTEND + N` (`CS + SS + N`)       | Find next match   |
 | `Ctrl+O`        | `EXTEND + O` (`CS + SS + O`)       | Open file browser |
 | `Ctrl+P`        | `EXTEND + P` (`CS + SS + P`)       | Plugin palette    |
-| `Ctrl+Q`        | `EXTEND + Q` (`Sym Shift + Q`)     | Safe exit to OS   |
+| `Ctrl+Q`        | `EXTEND + Q` (`CS + SS + Q`)       | Safe exit to OS   |
 | `Ctrl+R`        | `EXTEND + R` (`CS + SS + R`)       | Search & Replace  |
 | `Ctrl+S`        | `EXTEND + S` (`CS + SS + S`)       | Save file to disk |
 | `Ctrl+T`        | `EXTEND + T` (`CS + SS + T`)       | Top of file (Row0)|
 | `Ctrl+U` (`PgUp`)| `INV VIDEO` (`CS+4`) / `EXTEND+U` | Page Up           |
 | `Ctrl+V` (`PgDn`)| `GRAPH` (`CS+9`) / `EXTEND+V`     | Page Down         |
-| `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
-| `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
+| `Ctrl+W`        | `EDIT` (`CS+1`) / `EXTEND + W`     | Close to splash   |
+| `Ctrl+X`        | `EXTEND + X` (`CS + SS + X`)       | Move marked block |
 | `Ctrl+Y`        | (None / Ignored)                   | Ignored (No-op)   |
 | `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
 

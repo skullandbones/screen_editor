@@ -2644,6 +2644,29 @@ VER_ERR_STAT:
 ; Preserves / Modifies:
 ;   Clobbers AF, BC, DE; advances HL.
 ;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT_NATIVE
+; Native NextZXOS uses direct esxDOS RST 08h drives/dirs in hal_next_storage.asm
+; rather than external RomWBW FATFS.PRL / NextCPM NEXTFS.PRL VFS plugins.
+PARSE_FAT_PATH:
+CHECK_FAT_INPUT_OPEN:
+CHECK_FAT_INPUT_SAVE:
+	XOR A				; Carry = 0, Z = 1 (not U<n>: VFS)
+	RET
+ENSURE_VFS_PLUGIN_LOADED:
+VFS_LOAD_FAT_FILE:
+VFS_SAVE_FAT_FILE:
+	SCF				; Carry = 1 (no external VFS plugin)
+	RET
+EXTRACT_BASE_FILENAME:
+HANDLE_OPEN_FAT_DISPATCH:
+HANDLE_OPEN_FAT_RELATIVE:
+HANDLE_SAVE_FAT_DISPATCH:
+HANDLE_SAVE_FAT_RELATIVE:
+COLLECT_FAT_DIR_ENTRIES:
+PREFILL_FAT_FILENAME_BUF:
+SET_DIR_FROM_DOC_PATH:
+	RET
+	ELSE
 PARSE_FAT_PATH:
 	PUSH HL
 	; Skip leading spaces
@@ -4674,6 +4697,7 @@ PFFB_DONE:
 	LD (INPUT_BUF_LEN),A
 	LD (INPUT_CURSOR_POS),A
 	JP POP_HDB_RET
+	ENDIF
 	ENDIF
 
 ; Context Plugin Pop-up String Constants
