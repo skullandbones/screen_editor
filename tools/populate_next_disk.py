@@ -205,7 +205,7 @@ def populate_next_mmc(
               flush=True)
         tools_root = find_tools_root()
         z80asm = os.path.join(tools_root, "z88dk", "bin", "z88dk-z80asm")
-        appmake = os.path.join(tools_root, "z88dk", "bin", "z88dk-appmake")
+        build_nex_py = os.path.join(PROJECT_DIR, "tools", "build_nex.py")
         asm_src = os.path.join(PROJECT_DIR, "src", "se_next.asm")
 
         # 1. Assemble dot_se.bin
@@ -219,7 +219,7 @@ def populate_next_mmc(
                   flush=True)
             return False
 
-        # 2. Assemble SE_NEX.BIN and convert via appmake
+        # 2. Assemble SE_NEX.BIN and package SE.NEX via build_nex.py
         nex_flags = ["-b", "-m", "-s", "-o=SE_NEX.BIN"]
         if test_uart_bridge:
             nex_flags.insert(0, "-DTEST_UART_BRIDGE")
@@ -231,15 +231,13 @@ def populate_next_mmc(
             return False
 
         res = subprocess.run(
-            [appmake, "+zxn", "-b", "SE_NEX.BIN", "-c", "SE_NEX",
-             "-o", "SE.nex", "--nex"],
+            [sys.executable, build_nex_py, "--bin", "SE_NEX.BIN",
+             "--map", "SE_NEX.map", "--out", "SE.NEX"],
             cwd=PROJECT_DIR, capture_output=True, text=True
         )
         if res.returncode != 0:
-            print(f"[-] appmake failed: {res.stderr}", flush=True)
+            print(f"[-] build_nex.py failed: {res.stderr}", flush=True)
             return False
-        shutil.copyfile(os.path.join(PROJECT_DIR, "SE.nex"),
-                        os.path.join(PROJECT_DIR, "SE.NEX"))
 
         # 3. Build plugins (HELPNEXT.OVL, HELP.OVL, PLUGIN.PRL, etc.)
         build_plugins_py = os.path.join(

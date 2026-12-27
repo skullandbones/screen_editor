@@ -614,8 +614,7 @@ $(TARGET_NEXT_NEX): $(SE_NEXT_NAT_DEPS)
 	@echo "==> Assembling $(TARGET_NEXT_NEX) with z88dk-z80asm..."
 	$(Z80ASM) -b -m -s -o=SE_NEX.BIN $(ASM_SRC_NEXT)
 	python3 tools/build_nex.py --bin SE_NEX.BIN --map SE_NEX.map \
-		--out SE.nex
-	cp -f SE.nex $(TARGET_NEXT_NEX)
+		--out $(TARGET_NEXT_NEX)
 
 $(TARGET_NEXT_DOT): $(SE_NEXT_NAT_DEPS)
 	@python3 tools/gen_se_version.py
