@@ -241,6 +241,24 @@ def step1_build_and_hygiene() -> bool:
                     flush=True,
                 )
                 return False
+            # Verify NextCPM ESC f/e cursor control, spinner & KEX countdown
+            ui_markers = (b"\x1bf\x00", b"\x1be\x00", b"|/-\\", b"done\x00")
+            for ui_marker in ui_markers:
+                if ui_marker not in blob:
+                    print(
+                        f"[-] Step 1: NEXTWIFI.COM missing spinner/cursor "
+                        f"marker {ui_marker!r}.",
+                        flush=True,
+                    )
+                    return False
+            for bad_esc in (b"\x1b[?25l", b"\x1b[?25h"):
+                if bad_esc in blob:
+                    print(
+                        f"[-] Step 1: NEXTWIFI.COM must use NextCPM ESC f/e, "
+                        f"not unsupported DEC {bad_esc!r}.",
+                        flush=True,
+                    )
+                    return False
             fast_tbl = bytes([
                 122, 124, 128, 130, 135, 139, 143, 117,
                 61, 62, 64, 65, 67, 69, 72, 59,
