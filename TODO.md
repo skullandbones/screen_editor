@@ -5019,8 +5019,8 @@ have been resolved and archived.
 - **Status**: Resolved / Fully Verified (0 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
   2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25, 2.3.26,
-  2.3.27, 2.3.28, 2.3.29, 2.3.30, 2.3.31, 2.3.32 Resolved; Bugs 2.3.2, 2.3.6,
-  2.3.7, 2.3.8 Rejected).
+  2.3.27, 2.3.28, 2.3.29, 2.3.30, 2.3.31, 2.3.32, 2.3.33 Resolved; Bugs 2.3.2,
+  2.3.6, 2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -5565,6 +5565,26 @@ have been resolved and archived.
       0xF481`, `+2,687 B` headroom). Verified live in ZEsarUX and real
       NextZXOS (`C:/`, `C:/SE/NATIVE/`, `A:` rejection, `HELPNEXT.OVL`
       fallback, and SD card save fidelity).
+  - [x] **Bug 2.3.33: `SE.NEX` File Browser Exits TAB Highlight Mode When
+    Navigating Into Subdirectories [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `src/core/ui_browser.asm`; `src/se_next.asm`;
+      `tests/test_se_nex_regression.py`.
+    - *Issue*: Pressing `<Enter>` on a highlighted subdirectory (`DIR/` or
+      `../`) in `SE.NEX` Open/Save File TAB highlight mode jumped to
+      `REFRESH_OPEN_DIR` / `REFRESH_SAVE_DIR`, where `CALC_DIR_PAGES` cleared
+      `DIR_HL_AUTO_MODE` to `0`, dropping back to filename text-box mode after
+      every directory change.
+    - *Resolution*: Added 1-byte BSS flag `NEXT_DIR_HL_PERSIST` in
+      `src/se_next.asm` (cleared on `READ_FILENAME_INPUT_PREFILLED` entry and
+      set to `1` in `DNL_CHK_ENTER` under `TARGET_NEXT_NATIVE`), plus
+      `NATIVE_RESCAN_KEEP_HL` called by `OPEN_NAT_DIR_OK` and `SAVE_NAT_DIR_OK`
+      to restore `DIR_HL_AUTO_MODE` after `CALC_DIR_PAGES`. Pressing `<Enter>`
+      on directories while in TAB highlight mode now remains in TAB highlight
+      mode with entry 0 (`../` in subdirs) highlighted, while text-box
+      directory entry remains in text-box mode and regular file open resets
+      cleanly. Verified live in ZEsarUX (`test_se_nex_regression.py`) and real
+      NextZXOS (`tbblue.mmc`).
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
