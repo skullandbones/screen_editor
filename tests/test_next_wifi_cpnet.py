@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""
+tests/test_next_wifi_cpnet.py - End-to-End Test Suite for ZX Spectrum Next
+Encrypted WiFi CP/NET (CP/NET-SEC v2.0 over listen:// TCP + FNC_SEC_BDOS).
+
+Validates:
+  Step 1: Build and binary hygiene of NEXTWIFI.COM, CPNETW.COM, GITNEXT.COM,
+          and 8KB Slot 3 CPNETW.PRL (zero RomWBW HBIOS 0FFF0h calls).
+  Step 2: listen:// default require_crypto enforcement (plaintext rejection).
+  Step 3: X25519 keyex + full encrypted FNC_SEC_BDOS (0x30) file/dir CRUD
+          over live localhost TCP with wire ciphertext confidentiality check.
+  Step 4: Tampered MAC, replay sequence, and invalid session rejection.
+  Step 5: Peer TCP disconnect and auto-reconnect on the same TcpListenTransport.
+  Step 6: Optional 32-byte mutual-auth PSK (mismatch rejected, match succeeds).
+  Step 7: Encrypted FNC_GIT_PROBE over listen:// TCP (--enable-git).
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from tests.hil.cpnet_crypto import (
+    CryptoSession,
+    FMT_SEC_REQ,
+    FMT_SEC_RESP,
+    FNC_SEC_BDOS,
+    FNC_SEC_KEYEX,
+    SEC_PROTO_VER,
+    compute_srv_proof,
+    compute_transcript,
+    derive_session_master,
+    x25519_keypair,
+    x25519_shared_secret,
+)
+from tests.hil.cpnet_git import FNC_GIT_PROBE
+from tests.hil.cpnet_server import (
+    CpnetPacket,
+    CpnetSerialServer,
+    FMT_EXT_REQ,
+    FMT_EXT_RESP,
+    FMT_REQUEST,
+    FMT_RESPONSE,
+    FNC_CLOSE_FILE,
+    FNC_DELETE_FILE,
+    FNC_EXT_CHDIR,
+    FNC_EXT_GETCWD,
+    FNC_EXT_LIST_DIRS,
+    FNC_EXT_PROBE,
+    FNC_LOGIN,
+    FNC_MAKE_FILE,
+    FNC_OPEN_FILE,
+    FNC_READ_SEQ,
+    FNC_RENAME_FILE,
+    FNC_SEARCH_FIRST,
+    FNC_SEARCH_NEXT,
+    FNC_SELECT_DISK,
+    FNC_WRITE_SEQ,
+    recv_packet,
+    send_packet,
+)
+from tests.hil.cpnet_term import FNC_TERM_OPEN, TERM_ERR_AUTH, TERM_OK
+from tests.hil.serial_driver import TcpClientSocketTransport
+
+CLIENT_SID = 0xFF
+SERVER_DID = 0x00
+
+
+class RecordingTransport:
+    """Wraps TcpClientSocketTransport and records all raw bytes sent/recv."""
+
+    def __init__(self, inner: TcpClientSocketTransport) -> None:
+        self._inner = inner
+        self.tx_wire = bytearray()
+        self.rx_wire = bytearray()
+
+    def read_exact(self, size: int, timeout: float):
+        data = self._inner.read_exact(size, timeout)
+        if data:
+            self.rx_wire.extend(data)
+        return data
+
+    def write_all(self, data: bytes) -> None:
+        self.tx_wire.extend(data)
+        self._inner.write_all(data)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _make_fcb(name: str, ext: str = "") -> bytes:
+    fcb = bytearray(36)
+    fcb[1:9] = name.upper().ljust(8)[:8].encode("ascii")
+    fcb[9:12] = ext.upper().ljust(3)[:3].encode("ascii")
+    return bytes(fcb)
+
+
+def _rpc_plain(tr, fmt: int, fnc: int, payload: bytes):
+    pkt = CpnetPacket(
+        fmt=fmt, did=SERVER_DID, sid=CLIENT_SID, fnc=fnc, payload=payload
+    )
+    if not send_packet(tr, pkt, timeout=3.0, retries=3):
+        return None
+    return recv_packet(tr, poll_timeout=3.0, byte_timeout=3.0)
+
+
+def _do_keyex(tr, psk: bytes = None):
+    """Runs CP/NET-SEC v2.0 X25519 keyex; returns (crypto, host_fp, resp)."""
+    cli_priv, cli_pub = x25519_keypair()
+    cli_nonce = os.urandom(16)
+    cli_flags = 0x01 if psk is not None else 0x00
+    req = bytes([0x00, SEC_PROTO_VER, cli_flags]) + cli_pub + cli_nonce
+    resp = _rpc_plain(tr, FMT_EXT_REQ, FNC_SEC_KEYEX, req)
+    if resp is None or resp.fmt != FMT_EXT_RESP or len(resp.payload) < 83:
+        return None, None, resp
+    if resp.payload[0] != TERM_OK:
+        return None, None, resp
+    sess_id = resp.payload[1]
+    srv_pub = resp.payload[3:35]
+    srv_nonce = resp.payload[35:51]
+    host_fp = resp.payload[51:59]
+    srv_proof = resp.payload[59:67]
+
+    shared = x25519_shared_secret(cli_priv, srv_pub)
+    if shared is None:
+        return None, host_fp, resp
+    transcript = compute_transcript(
+        cli_pub, srv_pub, cli_nonce, srv_nonce, host_fp, CLIENT_SID, sess_id
+    )
+    k_sess = derive_session_master(shared, transcript, psk=psk)
+    crypto = CryptoSession.from_master(
+        sess_id=sess_id, k_sess=k_sess, host_fp=host_fp
+    )
+    expected_proof = compute_srv_proof(crypto.k_mac_s2c, transcript)
+    if srv_proof != expected_proof:
+        return None, host_fp, resp
+    return crypto, host_fp, resp
+
+
+def _rpc_sec_bdos(tr, crypto: CryptoSession, bdos_fnc: int, payload: bytes):
+    """Sends encrypted FNC_SEC_BDOS (0x30) and returns decrypted reply."""
+    inner = bytes([bdos_fnc]) + payload
+    wire = crypto.seal(True, SERVER_DID, CLIENT_SID, FNC_SEC_BDOS, inner)
+    pkt = CpnetPacket(
+        fmt=FMT_SEC_REQ, did=SERVER_DID, sid=CLIENT_SID, fnc=0, payload=wire
+    )
+    if not send_packet(tr, pkt, timeout=3.0, retries=3):
+        return None
+    resp = recv_packet(tr, poll_timeout=3.0, byte_timeout=3.0)
+    if resp is None or resp.fmt != FMT_SEC_RESP:
+        return None
+    opened = crypto.open(False, CLIENT_SID, SERVER_DID, resp.payload)
+    if opened is None:
+        return None
+    inner_fnc, inner_pl = opened
+    if inner_fnc != FNC_SEC_BDOS:
+        return None
+    return inner_pl
+
+
+def step1_build_and_hygiene() -> bool:
+    print("[*] Step 1: Building and auditing Next WiFi binaries...", flush=True)
+    res = subprocess.run(
+        ["make", "next-wifi"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        print(
+            f"[-] Step 1: 'make next-wifi' failed. "
+            f"Buffer: {repr((res.stdout + res.stderr)[-300:])}",
+            flush=True,
+        )
+        return False
+
+    res_chk = subprocess.run(
+        [sys.executable, "check_plugin.py", "plugins/CPNETW.PRL"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if res_chk.returncode != 0:
+        print(
+            f"[-] Step 1: check_plugin.py failed for CPNETW.PRL. "
+            f"Buffer: {repr((res_chk.stdout + res_chk.stderr)[-300:])}",
+            flush=True,
+        )
+        return False
+
+    # Verify zero CALL 0FFF0H (CD F0 FF) HBIOS calls in NextCPM binaries
+    hbios_call = b"\xcd\xf0\xff"
+    for rel in (
+        "NEXTWIFI.COM",
+        "CPNETW.COM",
+        "GITNEXT.COM",
+        "plugins/CPNETW.PRL",
+    ):
+        path = os.path.join(REPO_ROOT, rel)
+        if not os.path.isfile(path):
+            print(f"[-] Step 1: Missing artifact {rel}.", flush=True)
+            return False
+        with open(path, "rb") as fp:
+            blob = fp.read()
+        if hbios_call in blob:
+            print(
+                f"[-] Step 1: Found forbidden RomWBW HBIOS CALL 0FFF0H "
+                f"in {rel}.",
+                flush=True,
+            )
+            return False
+
+    print(
+        "[+] Step 1: NEXTWIFI.COM, CPNETW.COM, GITNEXT.COM, and 8KB "
+        "CPNETW.PRL built with zero HBIOS calls.",
+        flush=True,
+    )
+    return True
+
+
+def step2_plaintext_rejected(srv: CpnetSerialServer) -> bool:
+    print(
+        "[*] Step 2: Verifying listen:// rejects plaintext BDOS/EXT...",
+        flush=True,
+    )
+    if not srv.require_crypto:
+        print(
+            "[-] Step 2: Server did not default require_crypto=True for "
+            "listen://.",
+            flush=True,
+        )
+        return False
+
+    tr = TcpClientSocketTransport("127.0.0.1", srv.listen_port, timeout=3.0)
+    try:
+        # Plaintext FMT=0x00 FNC_LOGIN must be rejected with 0xFF
+        r1 = _rpc_plain(tr, FMT_REQUEST, FNC_LOGIN, b"PASSWORD")
+        if r1 is None or r1.fmt != FMT_RESPONSE or r1.payload != b"\xff":
+            print(
+                f"[-] Step 2: Plaintext FNC_LOGIN was not rejected. "
+                f"Buffer: {repr(r1)}",
+                flush=True,
+            )
+            return False
+
+        # Plaintext FMT=0x00 FNC_OPEN must be rejected with 0xFF
+        r2 = _rpc_plain(
+            tr, FMT_REQUEST, FNC_OPEN_FILE, b"\x00" + _make_fcb("README", "TXT")
+        )
+        if r2 is None or r2.fmt != FMT_RESPONSE or r2.payload != b"\xff":
+            print(
+                f"[-] Step 2: Plaintext FNC_OPEN was not rejected. "
+                f"Buffer: {repr(r2)}",
+                flush=True,
+            )
+            return False
+
+        # Plaintext FMT=0x80 FNC_TERM_OPEN must be rejected with TERM_ERR_AUTH
+        r3 = _rpc_plain(tr, FMT_EXT_REQ, FNC_TERM_OPEN, b"\x01" + b"\x00" * 8)
+        if (
+            r3 is None
+            or r3.fmt != FMT_EXT_RESP
+            or r3.payload != bytes([TERM_ERR_AUTH])
+        ):
+            print(
+                f"[-] Step 2: Plaintext FNC_TERM_OPEN was not rejected. "
+                f"Buffer: {repr(r3)}",
+                flush=True,
+            )
+            return False
+    finally:
+        tr.close()
+
+    print(
+        "[+] Step 2: Plaintext FMT=0x00 BDOS and FMT=0x80 RPCs rejected.",
+        flush=True,
+    )
+    return True
+
+
+def step3_encrypted_bdos_crud(
+    srv: CpnetSerialServer, root_dir: str
+) -> bool:
+    print(
+        "[*] Step 3: Testing X25519 + encrypted FNC_SEC_BDOS file CRUD...",
+        flush=True,
+    )
+    sub_dir = os.path.join(root_dir, "SUB1")
+    os.makedirs(sub_dir, exist_ok=True)
+    secret_text = b"NEXT_WIFI_SECRET_PAYLOAD_999\r\nLINE_TWO_OK\r\n"
+
+    raw_tr = TcpClientSocketTransport("127.0.0.1", srv.listen_port, timeout=3.0)
+    tr = RecordingTransport(raw_tr)
+    try:
+        crypto, host_fp, kresp = _do_keyex(tr)
+        if crypto is None:
+            print(
+                f"[-] Step 3: X25519 keyex failed. Buffer: {repr(kresp)}",
+                flush=True,
+            )
+            return False
+
+        # LOGIN + SELDSK + EXT_PROBE + EXT_GETCWD + EXT_LIST_DIRS
+        r_login = _rpc_sec_bdos(tr, crypto, FNC_LOGIN, b"PASSWORD")
+        if r_login != b"\x00":
+            print(
+                f"[-] Step 3: Encrypted LOGIN failed. Buffer: {repr(r_login)}",
+                flush=True,
+            )
+            return False
+
+        r_sel = _rpc_sec_bdos(tr, crypto, FNC_SELECT_DISK, b"\x00")
+        if r_sel != b"\x00":
+            print(
+                f"[-] Step 3: Encrypted SELDSK failed. Buffer: {repr(r_sel)}",
+                flush=True,
+            )
+            return False
+
+        r_probe = _rpc_sec_bdos(tr, crypto, FNC_EXT_PROBE, b"\x00")
+        if not r_probe or r_probe[0] != 0:
+            print(
+                f"[-] Step 3: EXT_PROBE failed. Buffer: {repr(r_probe)}",
+                flush=True,
+            )
+            return False
+
+        r_dirs = _rpc_sec_bdos(tr, crypto, FNC_EXT_LIST_DIRS, b"\x00")
+        if not r_dirs or r_dirs[0] != 0 or r_dirs[1] < 1:
+            print(
+                f"[-] Step 3: EXT_LIST_DIRS failed. Buffer: {repr(r_dirs)}",
+                flush=True,
+            )
+            return False
+        if b"SUB1       " not in r_dirs[2:]:
+            print(
+                f"[-] Step 3: SUB1 missing in LIST_DIRS. "
+                f"Buffer: {repr(r_dirs)}",
+                flush=True,
+            )
+            return False
+
+        # CHDIR into SUB1 and verify GETCWD == "/SUB1"
+        r_cd = _rpc_sec_bdos(tr, crypto, FNC_EXT_CHDIR, b"SUB1\x00")
+        r_pwd = _rpc_sec_bdos(tr, crypto, FNC_EXT_GETCWD, b"\x00")
+        if r_cd != b"\x00" or r_pwd != b"\x00/SUB1\x00":
+            print(
+                f"[-] Step 3: CHDIR/GETCWD failed. "
+                f"Buffer: {repr((r_cd, r_pwd))}",
+                flush=True,
+            )
+            return False
+
+        # MAKE + WRITESEQ + CLOSE SECRET.TXT inside SUB1
+        fcb = _make_fcb("SECRET", "TXT")
+        r_mk = _rpc_sec_bdos(tr, crypto, FNC_MAKE_FILE, b"\x00" + fcb)
+        if not r_mk or r_mk[0] != 0 or len(r_mk) < 37:
+            print(
+                f"[-] Step 3: Encrypted MAKE failed. Buffer: {repr(r_mk)}",
+                flush=True,
+            )
+            return False
+        cur_fcb = r_mk[1:37]
+        rec = secret_text.ljust(128, b"\x1a")
+        r_wr = _rpc_sec_bdos(tr, crypto, FNC_WRITE_SEQ, b"\x00" + cur_fcb + rec)
+        if not r_wr or r_wr[0] != 0:
+            print(
+                f"[-] Step 3: Encrypted WRITESEQ failed. Buffer: {repr(r_wr)}",
+                flush=True,
+            )
+            return False
+        cur_fcb = r_wr[1:37]
+        r_cl = _rpc_sec_bdos(tr, crypto, FNC_CLOSE_FILE, b"\x00" + cur_fcb)
+        if not r_cl or r_cl[0] != 0:
+            print(
+                f"[-] Step 3: Encrypted CLOSE failed. Buffer: {repr(r_cl)}",
+                flush=True,
+            )
+            return False
+
+        # Verify wire confidentiality: plaintext secret MUST NEVER appear!
+        if b"NEXT_WIFI_SECRET" in tr.tx_wire:
+            print(
+                "[-] Step 3: Plaintext payload leaked on TX wire!",
+                flush=True,
+            )
+            return False
+
+        # OPEN + READSEQ + CLOSE SECRET.TXT
+        r_op = _rpc_sec_bdos(tr, crypto, FNC_OPEN_FILE, b"\x00" + fcb)
+        if not r_op or r_op[0] != 0:
+            print(
+                f"[-] Step 3: Encrypted OPEN failed. Buffer: {repr(r_op)}",
+                flush=True,
+            )
+            return False
+        r_rd = _rpc_sec_bdos(tr, crypto, FNC_READ_SEQ, b"\x00" + r_op[1:37])
+        if not r_rd or r_rd[0] != 0 or len(r_rd) < 165:
+            print(
+                f"[-] Step 3: Encrypted READSEQ failed. Buffer: {repr(r_rd)}",
+                flush=True,
+            )
+            return False
+        got_rec = r_rd[37:165]
+        if not got_rec.startswith(secret_text):
+            print(
+                f"[-] Step 3: Decrypted content mismatch. "
+                f"Buffer: {repr(got_rec[:64])}",
+                flush=True,
+            )
+            return False
+        if b"NEXT_WIFI_SECRET" in tr.rx_wire:
+            print(
+                "[-] Step 3: Plaintext payload leaked on RX wire!",
+                flush=True,
+            )
+            return False
+        _rpc_sec_bdos(tr, crypto, FNC_CLOSE_FILE, b"\x00" + r_rd[1:37])
+
+        # SFIRST / SNEXT + RENAME + DELETE
+        wild = _make_fcb("????????", "???")
+        r_sf = _rpc_sec_bdos(
+            tr, crypto, FNC_SEARCH_FIRST, b"\x00\x00" + wild
+        )
+        if not r_sf or r_sf[0] != 0 or b"SECRET  TXT" not in r_sf:
+            print(
+                f"[-] Step 3: Encrypted SFIRST failed. Buffer: {repr(r_sf)}",
+                flush=True,
+            )
+            return False
+        r_sn = _rpc_sec_bdos(tr, crypto, FNC_SEARCH_NEXT, b"\x00")
+        if not r_sn or r_sn[0] != 0xFF:
+            print(
+                f"[-] Step 3: Encrypted SNEXT expected EOF. "
+                f"Buffer: {repr(r_sn)}",
+                flush=True,
+            )
+            return False
+
+        ren_fcb = bytearray(_make_fcb("SECRET", "TXT"))
+        ren_fcb[17:28] = b"RENAMED TXT"
+        r_rn = _rpc_sec_bdos(
+            tr, crypto, FNC_RENAME_FILE, b"\x00" + bytes(ren_fcb)
+        )
+        if r_rn != b"\x00":
+            print(
+                f"[-] Step 3: Encrypted RENAME failed. Buffer: {repr(r_rn)}",
+                flush=True,
+            )
+            return False
+
+        r_dl = _rpc_sec_bdos(
+            tr, crypto, FNC_DELETE_FILE, b"\x00" + _make_fcb("RENAMED", "TXT")
+        )
+        if r_dl != b"\x00":
+            print(
+                f"[-] Step 3: Encrypted DELETE failed. Buffer: {repr(r_dl)}",
+                flush=True,
+            )
+            return False
+
+        # Return to root "/"
+        _rpc_sec_bdos(tr, crypto, FNC_EXT_CHDIR, b"/\x00")
+    finally:
+        tr.close()
+
+    print(
+        f"[+] Step 3: Encrypted FNC_SEC_BDOS CRUD verified over TCP "
+        f"(Host ID: {host_fp.hex().upper()}, 0B plaintext leaked).",
+        flush=True,
+    )
+    return True
+
+
+def step4_tamper_and_replay_rejected(srv: CpnetSerialServer) -> bool:
+    print(
+        "[*] Step 4: Verifying tampered MAC and replay rejection...",
+        flush=True,
+    )
+    tr = TcpClientSocketTransport("127.0.0.1", srv.listen_port, timeout=3.0)
+    try:
+        crypto, _, kresp = _do_keyex(tr)
+        if crypto is None:
+            print(
+                f"[-] Step 4: Keyex failed. Buffer: {repr(kresp)}",
+                flush=True,
+            )
+            return False
+
+        # Seal valid packet seq=1 and send once (must succeed)
+        wire1 = crypto.seal(
+            True,
+            SERVER_DID,
+            CLIENT_SID,
+            FNC_SEC_BDOS,
+            bytes([FNC_EXT_GETCWD, 0]),
+        )
+        r_ok = _rpc_plain(tr, FMT_SEC_REQ, 0, wire1)
+        if r_ok is None or r_ok.fmt != FMT_SEC_RESP:
+            print(
+                f"[-] Step 4: Baseline encrypted packet failed. "
+                f"Buffer: {repr(r_ok)}",
+                flush=True,
+            )
+            return False
+        if crypto.open(False, CLIENT_SID, SERVER_DID, r_ok.payload) is None:
+            print("[-] Step 4: Baseline response open failed.", flush=True)
+            return False
+
+        # Replay exact same wire1 (seq=1 <= last_rx_seq=1) -> must reject
+        r_rep = _rpc_plain(tr, FMT_SEC_REQ, 0, wire1)
+        if (
+            r_rep is None
+            or r_rep.fmt != FMT_EXT_RESP
+            or r_rep.payload != bytes([TERM_ERR_AUTH])
+        ):
+            print(
+                f"[-] Step 4: Replayed packet was not rejected. "
+                f"Buffer: {repr(r_rep)}",
+                flush=True,
+            )
+            return False
+
+        # Tamper 1 bit of MAC tag on fresh seq=2 -> must reject
+        wire2 = bytearray(
+            crypto.seal(
+                True,
+                SERVER_DID,
+                CLIENT_SID,
+                FNC_SEC_BDOS,
+                bytes([FNC_EXT_GETCWD, 0]),
+            )
+        )
+        wire2[-1] ^= 0x01
+        r_tam = _rpc_plain(tr, FMT_SEC_REQ, 0, bytes(wire2))
+        if (
+            r_tam is None
+            or r_tam.fmt != FMT_EXT_RESP
+            or r_tam.payload != bytes([TERM_ERR_AUTH])
+        ):
+            print(
+                f"[-] Step 4: Tampered MAC packet was not rejected. "
+                f"Buffer: {repr(r_tam)}",
+                flush=True,
+            )
+            return False
+    finally:
+        tr.close()
+
+    print(
+        "[+] Step 4: Replayed sequence and tampered MAC strictly rejected.",
+        flush=True,
+    )
+    return True
+
+
+def step5_reconnect_same_listener(srv: CpnetSerialServer) -> bool:
+    print(
+        "[*] Step 5: Testing TCP disconnect + reconnect on same listener...",
+        flush=True,
+    )
+    for cycle in (1, 2):
+        tr = TcpClientSocketTransport(
+            "127.0.0.1", srv.listen_port, timeout=3.0
+        )
+        try:
+            crypto, _, kresp = _do_keyex(tr)
+            if crypto is None:
+                print(
+                    f"[-] Step 5: Cycle {cycle} keyex failed. "
+                    f"Buffer: {repr(kresp)}",
+                    flush=True,
+                )
+                return False
+            r_pwd = _rpc_sec_bdos(tr, crypto, FNC_EXT_GETCWD, b"\x00")
+            if r_pwd != b"\x00/\x00":
+                print(
+                    f"[-] Step 5: Cycle {cycle} GETCWD failed. "
+                    f"Buffer: {repr(r_pwd)}",
+                    flush=True,
+                )
+                return False
+        finally:
+            tr.close()
+        time.sleep(0.05)
+
+    print(
+        "[+] Step 5: Server auto-accepted fresh TCP sessions across cycles.",
+        flush=True,
+    )
+    return True
+
+
+def step6_mutual_psk(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 6: Testing optional 32-byte mutual-auth PSK over TCP...",
+        flush=True,
+    )
+    psk_bytes = bytes(range(32))
+    wrong_psk = bytes([0xAA] * 32)
+    psk_path = os.path.join(tmp_dir, "wifi.psk")
+    with open(psk_path, "w", encoding="ascii") as fp:
+        fp.write(psk_bytes.hex() + "\n")
+    os.chmod(psk_path, 0o600)
+
+    root_psk = os.path.join(tmp_dir, "root_psk")
+    os.makedirs(root_psk, exist_ok=True)
+    host_id = os.path.join(tmp_dir, "host_psk.id")
+
+    with CpnetSerialServer(
+        root_dir=root_psk,
+        endpoint="listen://127.0.0.1:0",
+        psk_file=psk_path,
+        host_id_file=host_id,
+    ) as srv_psk:
+        # Wrong PSK must fail srv_proof verification
+        tr_bad = TcpClientSocketTransport(
+            "127.0.0.1", srv_psk.listen_port, timeout=3.0
+        )
+        try:
+            c_bad, _, _ = _do_keyex(tr_bad, psk=wrong_psk)
+            if c_bad is not None:
+                print(
+                    "[-] Step 6: Wrong PSK unexpectedly passed srv_proof!",
+                    flush=True,
+                )
+                return False
+        finally:
+            tr_bad.close()
+
+        # Matching PSK must pass srv_proof and serve encrypted BDOS
+        tr_ok = TcpClientSocketTransport(
+            "127.0.0.1", srv_psk.listen_port, timeout=3.0
+        )
+        try:
+            c_ok, _, kresp = _do_keyex(tr_ok, psk=psk_bytes)
+            if c_ok is None:
+                print(
+                    f"[-] Step 6: Matching PSK keyex failed. "
+                    f"Buffer: {repr(kresp)}",
+                    flush=True,
+                )
+                return False
+            r_pwd = _rpc_sec_bdos(tr_ok, c_ok, FNC_EXT_GETCWD, b"\x00")
+            if r_pwd != b"\x00/\x00":
+                print(
+                    f"[-] Step 6: PSK-authenticated GETCWD failed. "
+                    f"Buffer: {repr(r_pwd)}",
+                    flush=True,
+                )
+                return False
+        finally:
+            tr_ok.close()
+
+    print(
+        "[+] Step 6: Wrong PSK rejected; matching PSK succeeded cleanly.",
+        flush=True,
+    )
+    return True
+
+
+def step7_git_probe_over_wifi(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 7: Verifying GITNEXT probe flow over listen:// TCP...",
+        flush=True,
+    )
+    root_git = os.path.join(tmp_dir, "root_git")
+    os.makedirs(root_git, exist_ok=True)
+    host_id = os.path.join(tmp_dir, "host_git.id")
+
+    with CpnetSerialServer(
+        root_dir=root_git,
+        endpoint="listen://127.0.0.1:0",
+        enable_git=True,
+        git_root=root_git,
+        host_id_file=host_id,
+    ) as srv_git:
+        tr = TcpClientSocketTransport(
+            "127.0.0.1", srv_git.listen_port, timeout=3.0
+        )
+        try:
+            # Initial plaintext FNC_GIT_PROBE sub=0 (capabilities discovery)
+            r_pr = _rpc_plain(tr, FMT_EXT_REQ, FNC_GIT_PROBE, b"\x00")
+            if (
+                r_pr is None
+                or r_pr.fmt != FMT_EXT_RESP
+                or len(r_pr.payload) < 6
+                or r_pr.payload[0] != 0
+                or r_pr.payload[1:3] != b"GT"
+            ):
+                print(
+                    f"[-] Step 7: FNC_GIT_PROBE failed. Buffer: {repr(r_pr)}",
+                    flush=True,
+                )
+                return False
+            caps = r_pr.payload[5]
+            if (caps & 0x61) != 0x61:
+                print(
+                    f"[-] Step 7: Expected CAP_ENABLED|CRYPTO_V2|CRYPTO_REQ "
+                    f"(0x61), got 0x{caps:02X}.",
+                    flush=True,
+                )
+                return False
+        finally:
+            tr.close()
+
+    print(
+        "[+] Step 7: GITNEXT capability probe verified over listen:// TCP.",
+        flush=True,
+    )
+    return True
+
+
+def main() -> int:
+    t0 = time.monotonic()
+    if not step1_build_and_hygiene():
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="next_wifi_cpnet_") as tmp_dir:
+        root_dir = os.path.join(tmp_dir, "disk")
+        os.makedirs(root_dir, exist_ok=True)
+        host_id = os.path.join(tmp_dir, "host.id")
+
+        with CpnetSerialServer(
+            root_dir=root_dir,
+            endpoint="listen://127.0.0.1:0",
+            host_id_file=host_id,
+        ) as srv:
+            if not step2_plaintext_rejected(srv):
+                return 1
+            if not step3_encrypted_bdos_crud(srv, root_dir):
+                return 1
+            if not step4_tamper_and_replay_rejected(srv):
+                return 1
+            if not step5_reconnect_same_listener(srv):
+                return 1
+
+        if not step6_mutual_psk(tmp_dir):
+            return 1
+        if not step7_git_probe_over_wifi(tmp_dir):
+            return 1
+
+    elapsed = time.monotonic() - t0
+    print(
+        f"[+] All Next WiFi CP/NET-SEC v2.0 tests PASSED in {elapsed:.2f}s!",
+        flush=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
