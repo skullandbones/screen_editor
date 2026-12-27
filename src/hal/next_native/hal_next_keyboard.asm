@@ -44,7 +44,6 @@ NEXT_CAPS_LOCK_FLAG:	DB	0	; 1 when Caps Lock is active
 ;------------------------------------------------------------------------------
 HAL_KEYBOARD_INIT:
 	XOR A
-	LD (SYSVAR_LAST_K),A
 	LD (KEY_SEQ_LEN),A
 HKI_WAIT_RELEASE:
 	CALL HKP_POLL_HARDWARE

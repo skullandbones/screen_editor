@@ -15,7 +15,7 @@
 ;------------------------------------------------------------------------------
 NEXT_REG_TURBO_MODE	EQU	007H	; NextReg 0x07: CPU Turbo Mode (0..3)
 NEXT_TURBO_28MHZ	EQU	003H	; 28 MHz CPU clock frequency setting
-NEXT_TILEMAP_PAGE	EQU	00AH	; Physical Bank 5 low 8KB page (10)
+NEXT_TILEMAP_PAGE	EQU	00BH	; Physical Bank 5 high 8KB page (11)
 NEXT_TILEMAP_COLS	EQU	80	; 80 hardware text columns
 NEXT_TILEMAP_ROWS	EQU	24	; 24 active editor rows (of 32)
 NEXT_TILE_ATTR_NORM	EQU	000H	; Palette offset 0 (white on black)
@@ -69,87 +69,64 @@ NEXT_TILE_RESTORE_SLOT0:
 	LD A,(NEXT_CONS_SAVED_S0)
 	OUT (C),A
 	POP BC
-	EI
 	RET
 
 ;------------------------------------------------------------------------------
 ; NEXT_INIT_TILEMAP_HW: One-time hardware setup for 80x24 Tilemap Text Mode
 ;
 ; Purpose:
-;   Copies the 8x8 ASCII font from Spectrum ROM ($3D00..$3FFF) into Bank 5
-;   page 10 offset $1900..$1BFF (patching '^' and '`'), loads the tilemap
-;   palette, disables ULA, and enables 80x32 Text Mode (NextReg 0x6B = 0xC9).
+;   Copies the embedded clean-room 8x8 ASCII font into Bank 5 page 11 offset
+;   $1900..$1BFF ($7900..$7BFF, preserving NextZXOS sysvars $5B00..$5FFF),
+;   loads the tilemap palette, disables ULA/Layer 2, and enables 80x32 Text Mode
+;   (NextReg 0x6B = 0xC9, Tilemap at $6000, Tile defs at $7800).
 ;------------------------------------------------------------------------------
 NEXT_INIT_TILEMAP_HW:
 	DI
-	; Save Slot 0 and Slot 1 pages
+	; Save Slot 0 and map Bank 5 page 11 ($6000..$7FFF) to Slot 0
 	LD BC,NEXT_PORT_REG_SELECT
 	LD A,050H
 	OUT (C),A
 	INC B
 	IN A,(C)
 	LD (NEXT_CONS_SAVED_S0),A
-	LD A,NEXT_TILEMAP_PAGE		; Map Bank 5 page 10 to Slot 0
+	LD A,NEXT_TILEMAP_PAGE
 	OUT (C),A
 
-	DEC B
-	LD A,051H
-	OUT (C),A
-	INC B
-	IN A,(C)
-	LD (NEXT_CONS_SAVED_S1),A
-	LD A,0FFH			; Map Spectrum ROM 1 to Slot 1
-	OUT (C),A
-
-	; Zero 2KB tile definition area ($1800..$1FFF)
+	; Zero 2KB tile definition area ($1800..$1FFF -> Bank 5 $7800..$7FFF)
 	LD HL,01800H
 	LD DE,01801H
 	LD BC,2047
 	LD (HL),0
 	LDIR
 
-	; Copy 96 printable ASCII glyphs (0x20..0x7F) from ROM $3D00
-	LD HL,03D00H
-	LD DE,01900H			; $1800 + 32 * 8
+	; Copy embedded 96 printable ASCII glyphs (0x20..0x7F) to $1900 ($7900)
+	LD HL,FONT_8X8_DATA
+	LD DE,01900H
 	LD BC,768
 	LDIR
 
-	; Patch '^' (0x5E), '`' (0x60), and '~' (0x7E) glyphs
-	LD HL,NEXT_GLYPH_CARET
-	LD DE,01AF0H
-	LD BC,8
-	LDIR
-	LD HL,NEXT_GLYPH_BACKTICK
-	LD DE,01B00H
-	LD BC,8
-	LDIR
-	LD HL,NEXT_GLYPH_TILDE
-	LD DE,01BF0H
-	LD BC,8
-	LDIR
-
-	; Restore Slot 1 and Slot 0 pages
+	; Restore Slot 0 page (stay DI; SE uses direct hardware polling)
 	LD BC,NEXT_PORT_REG_SELECT
-	LD A,051H
-	OUT (C),A
-	INC B
-	LD A,(NEXT_CONS_SAVED_S1)
-	OUT (C),A
-
-	DEC B
 	LD A,050H
 	OUT (C),A
 	INC B
 	LD A,(NEXT_CONS_SAVED_S0)
 	OUT (C),A
-	EI
 
-	; Black border
+	; Black border and disable Layer 2 writes/display
 	XOR A
 	OUT (0FEH),A
+	LD BC,0123BH
+	OUT (C),A
+	LD DE,06900H			; NextReg 0x69 = 0x00 (Layer 2 off)
+	CALL NEXT_WRITE_REG
 
 	; Disable ULA display so Bank 5 ULA does not bleed over tilemap
 	LD DE,06880H			; NextReg 0x68 = 0x80 (ULA disable)
+	CALL NEXT_WRITE_REG
+
+	; Global transparency = magenta (ensures black 0x00 is opaque)
+	LD DE,014E3H
 	CALL NEXT_WRITE_REG
 
 	; Default layer priority, sprites off
@@ -196,10 +173,10 @@ NITH_PAL_LOOP:
 	INC HL
 	DJNZ NITH_PAL_LOOP
 
-	; Tilemap Base = $0000 in Bank 5, Tile Defs Base = $1800 in Bank 5
-	LD DE,06E00H
+	; Tilemap Base = $2000 in Bank 5 ($6000), Tile Defs = $3800 ($7800)
+	LD DE,06E20H
 	CALL NEXT_WRITE_REG
-	LD DE,06F18H
+	LD DE,06F38H
 	CALL NEXT_WRITE_REG
 	LD DE,06C00H			; Default tile attribute = 0
 	CALL NEXT_WRITE_REG
@@ -212,17 +189,13 @@ NITH_PAL_LOOP:
 	LD (NEXT_TILEMAP_READY),A
 	RET
 
-NEXT_GLYPH_CARET:
-	DB	010H, 028H, 044H, 000H, 000H, 000H, 000H, 000H
-NEXT_GLYPH_BACKTICK:
-	DB	020H, 010H, 008H, 000H, 000H, 000H, 000H, 000H
-NEXT_GLYPH_TILDE:
-	DB	000H, 000H, 076H, 0DCH, 000H, 000H, 000H, 000H
 NEXT_TILE_PALETTE:
 	DB	000H, 0FFH		; Offset 0: Normal (White on Black)
 	DB	0FFH, 000H		; Offset 1: Inverse (Black on White)
 	DB	01CH, 000H		; Offset 2: Cursor (Black on Green)
 	DB	01CH, 000H		; Offset 3: Inv+Cur (Black on Green)
+
+	INCLUDE	"tools/next_hello/font8x8.inc"
 
 ;------------------------------------------------------------------------------
 ; HAL_CONSOLE_INIT / TERM_INIT: Initialize Next hardware console and screen

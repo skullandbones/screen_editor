@@ -28,7 +28,7 @@ import next_cpm_setup as ns  # noqa: E402
 
 SE_NEX = os.path.join(PROJECT_DIR, "SE.NEX")
 PLUGINS_DIR = os.path.join(PROJECT_DIR, "plugins")
-TILEMAP_ZONE0_OFFSET = 0x54000    # Zone 0 base 0x40000 + Bank 5 page 10
+TILEMAP_ZONE0_OFFSET = 0x56000    # Zone 0 base 0x40000 + Bank 5 page 11
 TILEMAP_BYTES = 80 * 24 * 2       # 80x24 cells x 2 bytes (char, attr)
 
 # ZEsarUX send-keys-event (util_teclas) keycodes:

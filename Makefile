@@ -594,7 +594,8 @@ SE_CPM_DEPS = $(ASM_SRC) $(SE_ASM_CORE_DEPS) $(wildcard src/hal/cpm/*.asm)
 SE_NEXT_CPM_DEPS = $(ASM_SRC_NEXT_CPM) $(SE_ASM_CORE_DEPS) \
 	$(wildcard src/hal/next_cpm/*.asm)
 SE_NEXT_NAT_DEPS = $(ASM_SRC_NEXT) $(SE_ASM_CORE_DEPS) \
-	$(wildcard src/hal/next/*.asm)
+	$(wildcard src/hal/next_native/*.asm) tools/next_hello/font8x8.inc \
+	tools/build_nex.py
 
 $(TARGET): $(SE_CPM_DEPS)
 	@python3 tools/gen_se_version.py

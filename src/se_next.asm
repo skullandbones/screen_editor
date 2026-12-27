@@ -63,6 +63,7 @@ CMD_TAIL		EQU	DEFAULT_DMA_BUF+1
 ;   Initializes SP to LOCAL_STACK; clobbers all working registers.
 ;------------------------------------------------------------------------------
 START:
+	DI
 	LD (SAVED_SP),SP
 	LD SP,LOCAL_STACK
 	LD IY,05C3AH			; Sinclair sysvar base pointer
@@ -2147,6 +2148,7 @@ EXIT_PROGRAM:
 	RET
 	ELSE
 	; Standalone SE.NEX: cleanly soft-reset back to NextZXOS
+	DI
 	LD DE,06B00H			; Disable tilemap
 	CALL NEXT_WRITE_REG
 	LD DE,06800H			; Re-enable ULA
@@ -2154,7 +2156,6 @@ EXIT_PROGRAM:
 	LD DE,00201H			; NextReg 0x02 = 1 (Soft Reset)
 	CALL NEXT_WRITE_REG
 EXIT_NEXT_HALT:
-	HALT
 	JR EXIT_NEXT_HALT
 	ENDIF
 
@@ -3769,6 +3770,8 @@ INCLUDE "core/editor.asm"
 INCLUDE "core/config.asm"
 
 INCLUDE "core/ui_browser.asm"
+
+INCLUDE "hal/next_native/hal_next_esx_tramp.asm"
 
 INCLUDE "core/plugin_mgr.asm"
 
