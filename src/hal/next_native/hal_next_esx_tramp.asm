@@ -190,6 +190,7 @@ NEXT_ESX_PATH_BUF:	DS	64	; Null-terminated path / F_GETCWD buf
 NEXT_ESX_DIR_BUF:	DS	32	; Short-name F_READDIR buf (<=22B)
 NEXT_ESX_STAT_BUF	EQU	NEXT_ESX_DIR_BUF ; 11-byte F_FSTAT buffer
 NEXT_DOT_PATH:		DB	".",0	; Current directory spec
+NEXT_ROOT_PATH:		DB	"/",0	; Root directory spec
 
 NEXT_ESX_TRAMP_END:
 

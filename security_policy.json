@@ -216,7 +216,7 @@
   "tests/test_se_nex_regression.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
-   "sha256": "92f7180088cb4bad6269eeba8ad139c0c43a1e58319bf7b3f333e02656cf2d2e"
+   "sha256": "48391d6f1c759d52049b1b5c16f58d7905669a007011b76a60a1e4a9b93aa55f"
   },
   "tests/test_shell_terminal_restore.py": {
    "rules": ["PYSEC-011"],

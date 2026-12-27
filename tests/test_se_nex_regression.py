@@ -196,7 +196,7 @@ class SeNexRunner:
 
     def press_delete_bs(self):
         """Send Spectrum Next DELETE (Caps Shift + 0) -> Backspace (0x08)."""
-        self.press_shifted(ord("0"), hold=0.06, settle=0.12)
+        self.press_shifted(ord("0"), hold=0.09, settle=0.18)
 
     def press_extend_del(self):
         """Send EXTEND + DELETE (CS + SS + 0) -> Forward DEL (0x7F)."""
@@ -243,6 +243,10 @@ def run_suite():
             f.write(SAMPLE_CONTENT)
         with open(os.path.join(work_dir, "NOTES.TXT"), "wb") as f:
             f.write(b"Native Next notes\r\n")
+        sub_dir = os.path.join(work_dir, "SUBDIR")
+        os.makedirs(sub_dir, exist_ok=True)
+        with open(os.path.join(sub_dir, "DEEP.TXT"), "wb") as f:
+            f.write(b"Deep subdir file\r\n")
 
         runner = SeNexRunner(work_dir)
         ok, scr = runner.wait_for(
@@ -307,7 +311,8 @@ def run_suite():
             )
             return False
         runner.press_key(ord(" "), settle=0.4)
-        runner.wait_for("SE - Screen Editor")
+        runner.wait_for(["SE - Screen Editor", "(Untitled)"])
+        time.sleep(0.25)
 
         runner.press_key(ord("m"), settle=0.4)
         ok, scr = runner.wait_for(
@@ -321,7 +326,8 @@ def run_suite():
             )
             return False
         runner.press_key(ord(" "), settle=0.4)
-        runner.wait_for("SE - Screen Editor")
+        runner.wait_for(["SE - Screen Editor", "(Untitled)"])
+        time.sleep(0.25)
 
         runner.press_key(ord("c"), settle=0.4)
         ok, scr = runner.wait_for(
@@ -352,7 +358,7 @@ def run_suite():
             )
             return False
         runner.press_esc()
-        ok, scr = runner.wait_for("SE - Screen Editor")
+        ok, scr = runner.wait_for(["SE - Screen Editor", "(Untitled)"])
         if not ok:
             print(
                 f"[-] Step 3: BREAK/ESC return to Splash failed. "
@@ -360,23 +366,86 @@ def run_suite():
                 flush=True,
             )
             return False
+        time.sleep(0.25)
         print("[+] Step 3: About, Memory Info, and Config 16K<->32K verified.",
               flush=True)
 
-        # Step 4: Open File browser (ESXDOS F_READDIR) & load SAMPLE.TXT
-        print("[*] Step 4: Verifying ESXDOS Open File browser & SAMPLE.TXT...",
+        # Step 4: Open File browser (C:/, subdir nav, unmounted A:) & SAMPLE
+        print("[*] Step 4: Verifying C:/ browser, subdir nav, & SAMPLE.TXT...",
               flush=True)
         runner.press_key(ord("o"), settle=0.5)
         ok, scr = runner.wait_for(
-            ["OPEN FILE (DIRECTORY", "SAMPLE.TXT", "NOTES.TXT", "/dot/"]
+            [
+                "OPEN FILE (DIRECTORY - DRIVE C:/)",
+                "[C:                  ]",
+                "SAMPLE.TXT",
+                "NOTES.TXT",
+                "SUBDIR/",
+            ]
         )
-        if not ok:
+        if not ok or "A0:" in scr:
             print(
-                f"[-] Step 4: Open File browser failed. "
-                f"Buffer: {repr(scr[-400:])}",
+                f"[-] Step 4: Open File browser C:/ check failed. "
+                f"Buffer: {repr(scr[:1200])}",
                 flush=True,
             )
             return False
+        time.sleep(0.25)
+        # Unmounted drive A: should report Drive Not Available
+        runner.type_text("a:")
+        runner.press_key(KEY_ENTER, settle=0.5)
+        ok, scr = runner.wait_for("Drive Not Available")
+        if not ok:
+            print(
+                f"[-] Step 4: Unmounted drive A: was not rejected. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        runner.press_key(ord(" "), settle=0.4)
+        ok, scr = runner.wait_for(
+            ["OPEN FILE (DIRECTORY - DRIVE C:/)", "Enter filename"]
+        )
+        if not ok:
+            print(
+                f"[-] Step 4: Failed to dismiss Drive Not Available modal. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        time.sleep(0.25)
+        # Clear A: from box and descend into SUBDIR/ (uppercase on Linux host)
+        for _ in range(6):
+            runner.press_delete_bs()
+        runner.type_text("SUBDIR/")
+        runner.press_key(KEY_ENTER, settle=0.6)
+        ok, scr = runner.wait_for(["../", "DEEP.TXT", "[C:                  ]"])
+        if not ok:
+            print(
+                f"[-] Step 4: Subdirectory descent into SUBDIR/ failed. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        time.sleep(0.25)
+        # Ascend back to C:/ via ..
+        runner.type_text("..")
+        runner.press_key(KEY_ENTER, settle=0.6)
+        ok, scr = runner.wait_for(
+            [
+                "OPEN FILE (DIRECTORY - DRIVE C:/)",
+                "SAMPLE.TXT",
+                "[C:                  ]",
+            ]
+        )
+        if not ok:
+            print(
+                f"[-] Step 4: Parent navigation (..) back to C:/ failed. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        time.sleep(0.25)
         runner.type_text("sample.txt")
         runner.press_key(KEY_ENTER, settle=0.6)
         ok, scr = runner.wait_for(
@@ -384,18 +453,18 @@ def run_suite():
                 "First native Next line",
                 "Second native Next line",
                 "Third native Next line",
-                "A:SAMPLE.TXT",
+                "C:SAMPLE.TXT",
                 "1/3",
             ]
         )
         if not ok:
             print(
                 f"[-] Step 4: Failed to load SAMPLE.TXT. "
-                f"Buffer: {repr(scr[-400:])}",
+                f"Buffer: {repr(scr[:1600])}",
                 flush=True,
             )
             return False
-        print("[+] Step 4: ESXDOS directory listing and SAMPLE.TXT verified.",
+        print("[+] Step 4: C:/ browser, subdir nav, and SAMPLE.TXT verified.",
               flush=True)
 
         # Step 5: EXTEND Ctrl chords (Ctrl+K Help, Ctrl+G, Ctrl+T, Edit)
@@ -500,7 +569,7 @@ def run_suite():
         # Insert new top line with text
         runner.type_text("NEX EDIT")
         runner.press_key(KEY_ENTER, settle=0.35)
-        ok, scr = runner.wait_for(["NEX EDIT", "A:SAMPLE.TXT*", "2/4"])
+        ok, scr = runner.wait_for(["NEX EDIT", "C:SAMPLE.TXT*", "2/4"])
         if not ok:
             print(
                 f"[-] Step 5: Text entry/split failed. "
@@ -515,10 +584,12 @@ def run_suite():
         print("[*] Step 6: Saving OUT_NEX.TXT via Ctrl+S and checking bytes...",
               flush=True)
         runner.press_extend("s")
-        ok, scr = runner.wait_for("Enter filename to save:")
-        if not ok:
+        ok, scr = runner.wait_for(
+            ["Enter filename to save:", "[C:SAMPLE.TXT"]
+        )
+        if not ok or "C0:" in scr:
             print(
-                f"[-] Step 6: Save screen did not open. "
+                f"[-] Step 6: Save screen did not open with C:SAMPLE.TXT. "
                 f"Buffer: {repr(scr[-400:])}",
                 flush=True,
             )
@@ -528,7 +599,7 @@ def run_suite():
             runner.press_delete_bs()
         runner.type_text("out_nex.txt")
         runner.press_key(KEY_ENTER, settle=0.8)
-        ok, scr = runner.wait_for("A:OUT_NEX.TXT")
+        ok, scr = runner.wait_for("C:OUT_NEX.TXT")
         if not ok:
             print(
                 f"[-] Step 6: Save to OUT_NEX.TXT failed. "
@@ -567,7 +638,9 @@ def run_suite():
         print("[*] Step 7: Verifying BREAK (ESC), EDIT (^W), and 'q' exit...",
               flush=True)
         runner.press_esc()
-        ok, scr = runner.wait_for("SE - Screen Editor")
+        ok, scr = runner.wait_for(
+            ["SE - Screen Editor", "Max Lines", "C:OUT_NEX.TXT"]
+        )
         if not ok:
             print(
                 f"[-] Step 7: BREAK (ESC) return to Splash failed. "
@@ -575,8 +648,9 @@ def run_suite():
                 flush=True,
             )
             return False
+        time.sleep(0.25)
         runner.press_key(ord("e"), settle=0.4)
-        ok, scr = runner.wait_for("A:OUT_NEX.TXT")
+        ok, scr = runner.wait_for("C:OUT_NEX.TXT")
         if not ok:
             print(
                 f"[-] Step 7: Re-enter editor from Splash failed. "
@@ -593,6 +667,7 @@ def run_suite():
                 flush=True,
             )
             return False
+        time.sleep(0.25)
         runner.press_key(ord("q"), settle=0.5)
         print("[+] Step 7: BREAK (ESC), EDIT (^W) close, and exit verified.",
               flush=True)
