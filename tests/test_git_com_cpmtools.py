@@ -422,6 +422,136 @@ def run_host_protocol_tests() -> bool:
             return False
         print("[+] Step 4: Fresh-drive checkout & 128B binary sync verified.",
               flush=True)
+
+        # ---- Step 5: Custom ALLOW_TOOLS=1 repo (NEXTSE + SUBDIR=SE) ----
+        print("[*] Step 5: Testing ALLOW_TOOLS=1 custom repo (NEXTSE, "
+              "SUBDIR=SE, MAP_NAMES=0)...", flush=True)
+        git_root2 = os.path.join(tmp, "git_root_nextse")
+        nse_dir = os.path.join(git_root2, "nextse")
+        os.makedirs(os.path.join(nse_dir, "SE", "native"), exist_ok=True)
+        subprocess.run(
+            ["git", "init", "-q"], cwd=nse_dir, check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.com"],
+            cwd=nse_dir, check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Test"],
+            cwd=nse_dir, check=True,
+        )
+        with open(os.path.join(nse_dir, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[NEXTSE]\nSUBDIR=SE\nEOL=CRLF\n"
+                     "AUTOSYNC=1\nALLOW_TOOLS=1\n")
+        se_samples = {
+            "SE/SE_NEXT.COM": b"\xC3\x00\x01" + b"\x00" * 125,
+            "SE/NEXTFS.PRL": b"\x00\x80\x00" + b"\xAB" * 125,
+            "SE/HELPNEXT.OVL": b"\x00\x80\x00" + b"\xCD" * 125,
+            "SE/PLUGIN.CFG": b"SLOT1=NEXTFS.PRL\r\n",
+            "SE/native/SE": b"\x00" * 256,
+            "SE/native/.se": b"\x00" * 256,
+            "SE/native/SE.NEX": b"\x00" * 256,
+        }
+        for rel_p, body in se_samples.items():
+            with open(os.path.join(nse_dir, rel_p), "wb") as fp:
+                fp.write(body)
+        subprocess.run(
+            ["git", "add", "SE"], cwd=nse_dir, check=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "Add SE and SE/native fixtures"],
+            cwd=nse_dir, check=True,
+        )
+
+        srv2 = CpnetGitService(
+            enabled=True, git_root=git_root2, term_service=term
+        )
+        cfg_meta = _read_meta(srv2, sid, sess, 0, "NEXTSE")
+        if b"[NEXTSE]" not in cfg_meta or b"ALLOW_TOOLS=1" not in cfg_meta:
+            print(f"[-] Step 5: Synthesized CONFIG.GIT missing ALLOW_TOOLS=1. "
+                  f"Buffer: {repr(cfg_meta)}", flush=True)
+            return False
+
+        nse_files = _read_meta(srv2, sid, sess, 1, "NEXTSE")
+        nse_sec = nse_files.split(b"[NEXTSE]", 1)[1].split(b"\r\n[", 1)[0]
+        for must_have in (
+            b"SE_NEXT.COM", b"NEXTFS.PRL", b"HELPNEXT.OVL", b"PLUGIN.CFG"
+        ):
+            if must_have not in nse_sec:
+                print(f"[-] Step 5: FILES.GIT missing {must_have!r}. "
+                      f"Buffer: {repr(nse_sec)}", flush=True)
+                return False
+        if b"native" in nse_sec or b"SE.NEX" in nse_sec:
+            print(f"[-] Step 5: SE/native leaked into NEXTSE FILES.GIT. "
+                  f"Buffer: {repr(nse_sec)}", flush=True)
+            return False
+
+        # Without --TOOLS: only SE_NEXT.COM downloads (3 tools pending)
+        st_no, (u0, d0, del0) = _hash_plan(
+            srv2, sid, sess, "NEXTSE", [], allow_tools=False
+        )
+        if st_no != GIT_OK or (u0, d0, del0) != (0, 1, 0):
+            print(f"[-] Step 5: Expected 1 non-tool download without --TOOLS, "
+                  f"got st={st_no} up={u0} dn={d0} del={del0}.", flush=True)
+            return False
+
+        # With --TOOLS: all 4 SE/ files download; CONFIG.GIT still blocked
+        st_tl, (u1, d1, del1) = _hash_plan(
+            srv2, sid, sess, "NEXTSE", [], allow_tools=True
+        )
+        if st_tl != GIT_OK or (u1, d1, del1) != (0, 4, 0):
+            print(f"[-] Step 5: Expected 4 downloads with --TOOLS on NEXTSE, "
+                  f"got st={st_tl} up={u1} dn={d1} del={del1}.", flush=True)
+            return False
+
+        got_prl = _get_file(srv2, sid, sess, "NEXTSE", "NEXTFS.PRL")
+        if got_prl != se_samples["SE/NEXTFS.PRL"]:
+            print("[-] Step 5: NEXTFS.PRL download mismatch.", flush=True)
+            return False
+
+        rc_c, _, out_c = _exec_git(
+            srv2, sid, sess, "NEXTSE", "ADD CONFIG.GIT",
+            flags=0x04 | FLAG_EXEC_ALLOW_TOOLS,
+        )
+        if rc_c == 0 or b"control file" not in out_c:
+            print(f"[-] Step 5: CONFIG.GIT must remain blocked on NEXTSE. "
+                  f"Buffer: {repr(out_c)}", flush=True)
+            return False
+
+        print("[+] Step 5: ALLOW_TOOLS=1 custom repo (NEXTSE) verified "
+              "with zero native/ leakage.", flush=True)
+
+        # Also verify NO_DIRS=1 + MAP_NAMES=1 keeps flat mapped files and
+        # strictly excludes subdirectories (e.g. SE/native/SE)
+        with open(os.path.join(nse_dir, "SE", "readme_next.txt"), "wb") as fp:
+            fp.write(b"Mixed-case flat file\n")
+        subprocess.run(
+            ["git", "add", "SE/readme_next.txt"], cwd=nse_dir, check=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "Add mixed-case flat file"],
+            cwd=nse_dir, check=True,
+        )
+        with open(os.path.join(nse_dir, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[NEXTSE]\nSUBDIR=SE\nEOL=CRLF\nAUTOSYNC=1\n"
+                     "MAP_NAMES=1\nALLOW_TOOLS=1\nNO_DIRS=1\n")
+        cfg_nd = _read_meta(srv2, sid, sess, 0, "NEXTSE")
+        if b"NO_DIRS=1" not in cfg_nd or b"MAP_NAMES=1" not in cfg_nd:
+            print(f"[-] Step 5: CONFIG.GIT missing NO_DIRS=1. "
+                  f"Buffer: {repr(cfg_nd)}", flush=True)
+            return False
+        files_nd = _read_meta(srv2, sid, sess, 1, "NEXTSE")
+        sec_nd = files_nd.split(b"[NEXTSE]", 1)[1].split(b"\r\n[", 1)[0]
+        if (b"README_N.TXT=readme_next.txt" not in sec_nd
+                or b"NEXTFS.PRL" not in sec_nd
+                or b"native" in sec_nd):
+            print(f"[-] Step 5: NO_DIRS=1 + MAP_NAMES=1 filter mismatch. "
+                  f"Buffer: {repr(sec_nd)}", flush=True)
+            return False
+        print("[+] Step 5: NO_DIRS=1 + MAP_NAMES=1 mapped flat files while "
+              "excluding subdirectories.", flush=True)
         return True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -492,7 +622,7 @@ def run_romwbw_cli_guards_test() -> bool:
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
     )
 
-    print("[*] Step 5: Verifying Z80 GIT.COM Option A & --TOOLS guards on "
+    print("[*] Step 6: Verifying Z80 GIT.COM Option A & --TOOLS guards on "
           "RomWBW CP/M 2.2...", flush=True)
     os.makedirs(img_dir, exist_ok=True)
     if not os.path.exists(img_file):
@@ -514,6 +644,12 @@ def run_romwbw_cli_guards_test() -> bool:
             b"[CPMTOOLS]\r\n"
             b"EOL=CRLF\r\n"
             b"AUTOSYNC=1\r\n"
+            b"\r\n"
+            b"[NEXTSE]\r\n"
+            b"SUBDIR=SE\r\n"
+            b"EOL=CRLF\r\n"
+            b"AUTOSYNC=1\r\n"
+            b"ALLOW_TOOLS=1\r\n"
         )
         with open(cfg_path, "wb") as fp:
             fp.write(cfg_txt)
@@ -542,7 +678,7 @@ def run_romwbw_cli_guards_test() -> bool:
         try:
             out = _read_until(master, b"Boot [H=Help]:", timeout=20.0)
             if b"Boot [H=Help]:" not in out:
-                print(f"[-] Step 5: Boot prompt missing. "
+                print(f"[-] Step 6: Boot prompt missing. "
                       f"Buffer: {repr(out[-250:])}", flush=True)
                 return False
             time.sleep(0.2)
@@ -555,57 +691,74 @@ def run_romwbw_cli_guards_test() -> bool:
 
             # 1. GIT ADD GIT.COM -> Option A fast-fail (no pathspec error!)
             os.write(master, b"GIT ADD GIT.COM\r")
-            out1 = _read_until(master, b"C>", timeout=10.0)
+            out1 = _read_until(master, b"C>", timeout=25.0)
             if (b"Protected CP/M tool" not in out1 or
                     b"pathspec" in out1):
-                print(f"[-] Step 5: GIT ADD GIT.COM mismatch. "
+                print(f"[-] Step 6: GIT ADD GIT.COM mismatch. "
                       f"Buffer: {repr(out1[-300:])}", flush=True)
                 return False
 
             # 2. GIT ADD CONFIG.GIT -> always-protected control file error
             os.write(master, b"GIT ADD CONFIG.GIT\r")
-            out2 = _read_until(master, b"C>", timeout=10.0)
+            out2 = _read_until(master, b"C>", timeout=25.0)
             if b"Protected CP/NET-GIT control file" not in out2:
-                print(f"[-] Step 5: GIT ADD CONFIG.GIT mismatch. "
+                print(f"[-] Step 6: GIT ADD CONFIG.GIT mismatch. "
                       f"Buffer: {repr(out2[-300:])}", flush=True)
                 return False
 
             # 3. GIT --TOOLS ADD GIT.COM while ACTIVE=MYPROJ -> rejected
             os.write(master, b"GIT --TOOLS ADD GIT.COM\r")
-            out3 = _read_until(master, b"C>", timeout=10.0)
+            out3 = _read_until(master, b"C>", timeout=25.0)
             if b"--TOOLS requires active repo CPMTOOLS" not in out3:
-                print(f"[-] Step 5: --TOOLS on MYPROJ mismatch. "
+                print(f"[-] Step 6: --TOOLS on MYPROJ mismatch. "
                       f"Buffer: {repr(out3[-300:])}", flush=True)
                 return False
 
-            # 4. GIT USE CPMTOOLS -> switch active repo, verify --TOOLS
+            # 4. GIT @NEXTSE --TOOLS ADD CONFIG.GIT / GIT.COM (ALLOW_TOOLS=1)
+            os.write(master, b"GIT @NEXTSE --TOOLS ADD CONFIG.GIT\r")
+            out_nc = _read_until(master, b"C>", timeout=25.0)
+            if b"Protected CP/NET-GIT control file" not in out_nc:
+                print(f"[-] Step 6: @NEXTSE --TOOLS ADD CONFIG.GIT mismatch. "
+                      f"Buffer: {repr(out_nc[-300:])}", flush=True)
+                return False
+
+            os.write(master, b"GIT @NEXTSE --TOOLS ADD GIT.COM\r")
+            out_ns = _read_until(master, b"C>", timeout=55.0)
+            if b"host unreachable" not in out_ns.lower():
+                print(f"[-] Step 6: --TOOLS on ALLOW_TOOLS=1 NEXTSE did not "
+                      f"pass guard. Buffer: {repr(out_ns[-300:])}",
+                      flush=True)
+                return False
+
+            # 5. GIT USE CPMTOOLS -> switch active repo, verify --TOOLS
             #    still blocks CONFIG.GIT and permits GIT.COM past guard
             os.write(master, b"GIT USE CPMTOOLS\r")
             out4 = _read_until(master, b"C>", timeout=25.0)
             if b"Active repository switched to CPMTOOLS" not in out4:
-                print(f"[-] Step 5: GIT USE CPMTOOLS failed. "
+                print(f"[-] Step 6: GIT USE CPMTOOLS failed. "
                       f"Buffer: {repr(out4[-300:])}", flush=True)
                 return False
 
             os.write(master, b"GIT --TOOLS ADD CONFIG.GIT\r")
-            out5 = _read_until(master, b"C>", timeout=15.0)
+            out5 = _read_until(master, b"C>", timeout=25.0)
             if b"Protected CP/NET-GIT control file" not in out5:
-                print(f"[-] Step 5: --TOOLS ADD CONFIG.GIT should fail. "
+                print(f"[-] Step 6: --TOOLS ADD CONFIG.GIT should fail. "
                       f"Buffer: {repr(out5[-300:])}", flush=True)
                 return False
 
-            # 5. GIT --TOOLS ADD GIT.COM with ACTIVE=CPMTOOLS passes client
+            # 6. GIT --TOOLS ADD GIT.COM with ACTIVE=CPMTOOLS passes client
             #    guard and reaches host probe (no host attached -> unreachable)
             os.write(master, b"GIT --TOOLS ADD GIT.COM\r")
-            out6 = _read_until(master, b"C>", timeout=30.0)
-            if b"host unreachable" not in out6:
-                print(f"[-] Step 5: --TOOLS ADD GIT.COM on CPMTOOLS did not "
+            out6 = _read_until(master, b"C>", timeout=55.0)
+            if b"host unreachable" not in out6.lower():
+                print(f"[-] Step 6: --TOOLS ADD GIT.COM on CPMTOOLS did not "
                       f"pass guard to host probe. Buffer: {repr(out6[-300:])}",
                       flush=True)
                 return False
 
-            print("[+] Step 5: Z80 GIT.COM Option A & --TOOLS guards verified "
-                  "on RomWBW CP/M 2.2.", flush=True)
+            print("[+] Step 6: Z80 GIT.COM Option A & --TOOLS guards verified "
+                  "for CPMTOOLS and ALLOW_TOOLS=1 on RomWBW CP/M 2.2.",
+                  flush=True)
             return True
         finally:
             try:

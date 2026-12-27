@@ -79,6 +79,8 @@ CLONE_CONVERT_BRANCH = 0x02
 CLONE_FULL_HISTORY = 0x04
 CLONE_CRLF_COMMIT = 0x08
 CLONE_URL_CCP_UPPER = 0x10
+CLONE_ALLOW_TOOLS = 0x20
+CLONE_NO_DIRS = 0x40
 
 CLONE_STATE_RUNNING = 0x00
 CLONE_STATE_DONE_OK = 0x01
@@ -469,10 +471,16 @@ class RepoConfig:
     map_names: bool = False
     max_file_kb: int = DEFAULT_MAX_FILE_KB
     clone_mode: str = ""
+    allow_tools: bool = False
+    no_dirs: bool = False
     drive: str = ""
     parent_tag: str = ""
     is_worktree: bool = False
     git_dir: str = ""
+
+    @property
+    def is_tools_repo(self) -> bool:
+        return self.allow_tools or self.tag == CPMTOOLS_TAG
 
     @property
     def sync_dir(self) -> str:
@@ -620,6 +628,8 @@ class CpnetGitService:
         map_names = False
         max_file_kb = DEFAULT_MAX_FILE_KB
         clone_mode = ""
+        allow_tools = False
+        no_dirs = False
         try:
             with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
                 for raw in fp:
@@ -658,6 +668,10 @@ class CpnetGitService:
                             "MAP", "CONVERT"
                         ):
                             clone_mode = v.upper()
+                        elif k == "ALLOW_TOOLS":
+                            allow_tools = v.lower() in ("1", "true", "yes")
+                        elif k == "NO_DIRS":
+                            no_dirs = v.lower() in ("1", "true", "yes")
         except OSError:
             return None
         if not tag:
@@ -671,6 +685,8 @@ class CpnetGitService:
             map_names=map_names,
             max_file_kb=max_file_kb,
             clone_mode=clone_mode,
+            allow_tools=allow_tools,
+            no_dirs=no_dirs,
         )
 
     def _resolve_git_dir(self, repo_dir: str) -> str:
@@ -877,6 +893,12 @@ class CpnetGitService:
                         else DEFAULT_MAX_FILE_KB
                     ),
                     clone_mode=parent_cfg.clone_mode if parent_cfg else "",
+                    allow_tools=(
+                        parent_cfg.allow_tools if parent_cfg else False
+                    ),
+                    no_dirs=(
+                        parent_cfg.no_dirs if parent_cfg else False
+                    ),
                 )
             elif bind.get("tag"):
                 cfg.tag = bind["tag"]
@@ -1307,6 +1329,9 @@ class CpnetGitService:
                 if not rel.startswith(prefix):
                     continue
                 rel = rel[len(prefix):]
+            if cfg.no_dirs and ("/" in rel or "\\" in rel):
+                skipped += 1
+                continue
             if _is_map_excluded_rel(rel, allow_tools=allow_tools):
                 skipped += 1
                 continue
@@ -1324,12 +1349,13 @@ class CpnetGitService:
                     continue
             candidates.append(rel)
 
-        ver_rel = self._ensure_se_version_inc(cfg)
-        if ver_rel and ver_rel not in candidates:
-            candidates.append(ver_rel)
-        for prel in self._ensure_plugin_build_files(cfg):
-            if prel not in candidates:
-                candidates.append(prel)
+        if not cfg.no_dirs:
+            ver_rel = self._ensure_se_version_inc(cfg)
+            if ver_rel and ver_rel not in candidates:
+                candidates.append(ver_rel)
+            for prel in self._ensure_plugin_build_files(cfg):
+                if prel not in candidates:
+                    candidates.append(prel)
 
         def _map_prio(rel_path: str) -> Tuple[int, str]:
             if "/" not in rel_path:
@@ -1439,7 +1465,7 @@ class CpnetGitService:
         owners: Dict[str, List[str]] = {}
         for cfg in sorted(repo_list, key=lambda c: (c.tag, c.drive)):
             cpm_to_rel, _ = self._resolve_repo_files(
-                cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
+                cfg, allow_tools=cfg.is_tools_repo
             )
             for name in sorted(cpm_to_rel.keys()):
                 owners.setdefault(name, []).append(cfg.tag)
@@ -1534,6 +1560,10 @@ class CpnetGitService:
                     lines.append(f"MAX_FILE_KB={cfg.max_file_kb}")
             if cfg.clone_mode:
                 lines.append(f"CLONE_MODE={cfg.clone_mode}")
+            if cfg.allow_tools:
+                lines.append("ALLOW_TOOLS=1")
+            if cfg.no_dirs:
+                lines.append("NO_DIRS=1")
             if cfg.drive:
                 lines.append(f"DRIVE={cfg.drive}")
             br = self._current_branch(cfg)
@@ -1560,7 +1590,7 @@ class CpnetGitService:
         for tag in sorted(visible.keys()):
             cfg = visible[tag]
             cpm_to_rel, _ = self._resolve_repo_files(
-                cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
+                cfg, allow_tools=cfg.is_tools_repo
             )
             lines.append(f"[{cfg.tag}]")
             for fname in sorted(cpm_to_rel.keys()):
@@ -2217,8 +2247,16 @@ class CpnetGitService:
             count = data[3 + tlen]
             pos = 4 + tlen
 
+            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
+            if cfg is None:
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
+
+            is_tools = cfg.is_tools_repo
             req_tools = bool(seq_flag & FLAG_HASH_ALLOW_TOOLS)
-            if req_tools and tag != CPMTOOLS_TAG:
+            if req_tools and not is_tools:
                 return bytes([GIT_ERR_BAD_CMD])
 
             if seq_flag & 0x01:
@@ -2227,7 +2265,7 @@ class CpnetGitService:
                 st.active_tag = tag
                 st.allow_tools = req_tools
 
-            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
+            allow_tools = st.allow_tools and is_tools
             for _ in range(count):
                 if pos + 19 > len(data):
                     return bytes([GIT_ERR_BAD_CMD])
@@ -2237,7 +2275,7 @@ class CpnetGitService:
                 if is_eligible_cpm_83(fname, allow_tools=allow_tools):
                     st.local_hashes[fname] = (sz, crc)
                 elif (
-                    tag == CPMTOOLS_TAG
+                    is_tools
                     and not allow_tools
                     and is_eligible_cpm_83(fname, allow_tools=True)
                 ):
@@ -2246,12 +2284,6 @@ class CpnetGitService:
             if not (seq_flag & 0x02):
                 return bytes([GIT_OK, 0, 0, 0, 0, 0, 0])
 
-            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
-            if cfg is None:
-                if rc == GIT_ERR_WRONG_DRIVE:
-                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
-                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
-                return bytes([rc])
             collisions = self.detect_collisions(
                 self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
             )
@@ -2312,7 +2344,7 @@ class CpnetGitService:
                     st.plan_delete.append(fname)
 
             # Detect protected tool updates skipped because --TOOLS omitted
-            if tag == CPMTOOLS_TAG and not allow_tools:
+            if is_tools and not allow_tools:
                 all_map, _ = self._disk_eligible_map(cfg, allow_tools=True)
                 all_rel, _ = self._resolve_repo_files(cfg, allow_tools=True)
                 for fname, (hsz, hcrc) in sorted(all_map.items()):
@@ -2372,7 +2404,7 @@ class CpnetGitService:
                     st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
                     return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
                 return bytes([rc])
-            allow_tools = st.allow_tools and (st.active_tag == CPMTOOLS_TAG)
+            allow_tools = st.allow_tools and cfg.is_tools_repo
             collisions = self.detect_collisions(
                 self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
             )
@@ -2483,7 +2515,7 @@ class CpnetGitService:
                     st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
                     return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
                 return bytes([rc])
-            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
+            allow_tools = st.allow_tools and cfg.is_tools_repo
             if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
             collisions = self.detect_collisions(
@@ -2518,12 +2550,12 @@ class CpnetGitService:
                 st.put_buf.clear()
                 return bytes([GIT_ERR_CRC])
             cfg, rc, msg = self._resolve_repo_for_client(sid, st.put_tag)
-            allow_tools = st.allow_tools and (st.put_tag == CPMTOOLS_TAG)
             if cfg is None:
                 if rc == GIT_ERR_WRONG_DRIVE:
                     st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
                     return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
                 return bytes([rc])
+            allow_tools = st.allow_tools and cfg.is_tools_repo
             if not is_eligible_cpm_83(st.put_name, allow_tools=allow_tools):
                 return bytes([GIT_ERR_BAD_REPO])
             rel = self._resolve_cpm_to_rel(
@@ -2577,7 +2609,7 @@ class CpnetGitService:
                     st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
                     return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
                 return bytes([rc])
-            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
+            allow_tools = st.allow_tools and cfg.is_tools_repo
             if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
             collisions = self.detect_collisions(
@@ -2780,18 +2812,19 @@ class CpnetGitService:
             if ccp_upper:
                 argv = self._resolve_ccp_refs(cfg, argv)
 
+            is_tools = cfg.is_tools_repo
             req_tools = bool(cflags & FLAG_EXEC_ALLOW_TOOLS)
             branch = self._current_branch(cfg).encode("ascii", errors="ignore")
-            if req_tools and tag != CPMTOOLS_TAG:
+            if req_tools and not is_tools:
                 st.out_buf = (
                     b"Error: --TOOLS requires active repo CPMTOOLS "
-                    b"(run GIT USE CPMTOOLS).\r\n"
+                    b"(or ALLOW_TOOLS=1).\r\n"
                 )
                 return bytes([
                     GIT_OK, 1, FLAG_MORE_DATA, len(branch)
                 ]) + branch
 
-            allow_tools = req_tools and (tag == CPMTOOLS_TAG)
+            allow_tools = req_tools and is_tools
 
             # Fail fast with clear Option A diagnostics for protected files
             if argv[0] == "add":
@@ -2815,8 +2848,8 @@ class CpnetGitService:
                     if is_protected_tool_file(bn) and not allow_tools:
                         st.out_buf = (
                             f"Error: '{bn}' is a protected CP/M tool file "
-                            f"(use GIT --TOOLS with active repo "
-                            f"CPMTOOLS).\r\n"
+                            f"(use GIT --TOOLS on CPMTOOLS or an "
+                            f"ALLOW_TOOLS=1 repo).\r\n"
                         ).encode("ascii")
                         return bytes([
                             GIT_OK, 1, FLAG_MORE_DATA, len(branch)
@@ -3002,7 +3035,7 @@ class CpnetGitService:
             if (
                 not mutated
                 and exit_rc == 0
-                and tag == CPMTOOLS_TAG
+                and is_tools
                 and not allow_tools
                 and argv[0] in ("checkout", "switch", "restore", "reset",
                                 "pull", "merge")
@@ -3545,6 +3578,10 @@ class CpnetGitService:
 
         prefix = f"{job.subdir}/" if job.subdir else ""
         max_bytes = job.max_file_kb * 1024 if job.max_file_kb > 0 else 0
+        conv_tools = (
+            bool(job.flags & CLONE_ALLOW_TOOLS) or job.tag == CPMTOOLS_TAG
+        )
+        conv_no_dirs = bool(job.flags & CLONE_NO_DIRS)
         used: Set[str] = set()
         moved = 0
         skipped = 0
@@ -3561,7 +3598,10 @@ class CpnetGitService:
                 if not rel.startswith(prefix):
                     continue
                 sub_rel = rel[len(prefix):]
-            if _is_map_excluded_rel(sub_rel, allow_tools=False):
+            if conv_no_dirs and ("/" in sub_rel or "\\" in sub_rel):
+                skipped += 1
+                continue
+            if _is_map_excluded_rel(sub_rel, allow_tools=conv_tools):
                 skipped += 1
                 continue
             fpath = os.path.join(job.target_dir, rel)
@@ -3576,7 +3616,7 @@ class CpnetGitService:
                 skipped += 1
                 continue
 
-            cpm_name = _alloc_cpm83(sub_rel, used, allow_tools=False)
+            cpm_name = _alloc_cpm83(sub_rel, used, allow_tools=conv_tools)
             used.add(cpm_name)
             dst_rel = f"{prefix}{cpm_name}" if prefix else cpm_name
             if rel != dst_rel:
@@ -3621,10 +3661,15 @@ class CpnetGitService:
 
         cfg_path = os.path.join(job.target_dir, "CONFIG.GIT")
         subdir_line = f"SUBDIR={job.subdir}\n" if job.subdir else ""
+        tools_line = (
+            "ALLOW_TOOLS=1\n" if (job.flags & CLONE_ALLOW_TOOLS) else ""
+        )
+        nodirs_line = "NO_DIRS=1\n" if conv_no_dirs else ""
         with open(cfg_path, "w", encoding="ascii") as fp:
             fp.write(
                 f"[{job.tag}]\nEOL=CRLF\nAUTOSYNC=1\n"
-                f"{subdir_line}MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
+                f"{subdir_line}{tools_line}{nodirs_line}"
+                f"MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
             )
         subprocess.run(
             ["git", "add", "CONFIG.GIT"],
@@ -3838,11 +3883,17 @@ class CpnetGitService:
                 job.message = "Mapping files..."
 
             map_names = bool(job.flags & CLONE_MAP_NAMES)
+            allow_tools_opt = bool(job.flags & CLONE_ALLOW_TOOLS)
+            no_dirs_opt = bool(job.flags & CLONE_NO_DIRS)
             cfg_lines = [f"[{job.tag}]"]
             if job.subdir:
                 cfg_lines.append(f"SUBDIR={job.subdir}")
             cfg_lines.append("EOL=CRLF")
             cfg_lines.append("AUTOSYNC=1")
+            if allow_tools_opt:
+                cfg_lines.append("ALLOW_TOOLS=1")
+            if no_dirs_opt:
+                cfg_lines.append("NO_DIRS=1")
             if map_names:
                 cfg_lines.append("MAP_NAMES=1")
                 cfg_lines.append(f"MAX_FILE_KB={job.max_file_kb}")
@@ -3860,9 +3911,15 @@ class CpnetGitService:
             n_mapped = 0
             n_skipped = 0
             if cfg is not None:
-                file_map, n_skipped = self._resolve_repo_files(cfg)
+                file_map, n_skipped = self._resolve_repo_files(
+                    cfg, allow_tools=cfg.is_tools_repo
+                )
                 n_mapped = len(file_map)
             mode_lbl = "MAP" if map_names else "STRICT-8.3"
+            if cfg is not None and cfg.is_tools_repo:
+                mode_lbl += "+TOOLS"
+            if no_dirs_opt:
+                mode_lbl += "+NO-DIRS"
             bind_lbl = (
                 f"bound to {job.drive}" if job.drive else "unbound (ANY)"
             )
@@ -4123,7 +4180,7 @@ class CpnetGitService:
 
             src_files = set(
                 self._resolve_repo_files(
-                    src_cfg, allow_tools=(src_tag == CPMTOOLS_TAG)
+                    src_cfg, allow_tools=src_cfg.is_tools_repo
                 )[0].keys()
             )
             for ocfg in all_repos:
@@ -4131,7 +4188,7 @@ class CpnetGitService:
                     continue
                 ofiles = set(
                     self._resolve_repo_files(
-                        ocfg, allow_tools=(ocfg.tag == CPMTOOLS_TAG)
+                        ocfg, allow_tools=ocfg.is_tools_repo
                     )[0].keys()
                 )
                 overlap = sorted(src_files & ofiles)
@@ -4446,7 +4503,7 @@ class CpnetGitService:
 
             my_files = set(
                 self._resolve_repo_files(
-                    cfg, allow_tools=(tag == CPMTOOLS_TAG)
+                    cfg, allow_tools=cfg.is_tools_repo
                 )[0].keys()
             )
             for ocfg in all_repos:
@@ -4459,7 +4516,7 @@ class CpnetGitService:
                 ):
                     ofiles = set(
                         self._resolve_repo_files(
-                            ocfg, allow_tools=(ocfg.tag == CPMTOOLS_TAG)
+                            ocfg, allow_tools=ocfg.is_tools_repo
                         )[0].keys()
                     )
                     overlap = sorted(my_files & ofiles)
