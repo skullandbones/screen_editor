@@ -187,8 +187,24 @@ class SeNexRunner:
         time.sleep(settle)
 
     def press_esc(self):
-        """Send Spectrum Next EDIT (Caps Shift + 1) -> ESC (0x1B)."""
-        self.press_shifted(ord("1"), hold=0.10, settle=0.30)
+        """Send Spectrum Next BREAK (Caps Shift + Space) -> ESC (0x1B)."""
+        self.press_shifted(ord(" "), hold=0.10, settle=0.30)
+
+    def press_edit(self):
+        """Send Spectrum Next EDIT (Caps Shift + 1) -> Ctrl+W (0x17)."""
+        self.press_shifted(ord("1"), hold=0.10, settle=0.35)
+
+    def press_delete_bs(self):
+        """Send Spectrum Next DELETE (Caps Shift + 0) -> Backspace (0x08)."""
+        self.press_shifted(ord("0"), hold=0.06, settle=0.12)
+
+    def press_extend_del(self):
+        """Send EXTEND + DELETE (CS + SS + 0) -> Forward DEL (0x7F)."""
+        self.press_extend("0", hold=0.12, settle=0.25)
+
+    def press_true_video(self):
+        """Send Spectrum Next TRUE VIDEO (Caps Shift + 3) -> Tab (0x09)."""
+        self.press_shifted(ord("3"), hold=0.10, settle=0.25)
 
     def type_text(self, text):
         sym_map = {
@@ -196,6 +212,7 @@ class SeNexRunner:
             "_": ord("0"),
             "!": ord("1"),
             ":": ord("z"),
+            "?": ord("c"),
             "-": ord("j"),
             "/": ord("v"),
         }
@@ -338,7 +355,7 @@ def run_suite():
         ok, scr = runner.wait_for("SE - Screen Editor")
         if not ok:
             print(
-                f"[-] Step 3: EDIT/ESC return to Splash failed. "
+                f"[-] Step 3: BREAK/ESC return to Splash failed. "
                 f"Buffer: {repr(scr[-400:])}",
                 flush=True,
             )
@@ -422,6 +439,64 @@ def run_suite():
             )
             return False
 
+        # Verify Symbol Shift '?' (SS+C), DELETE (BS 0x08), Left Arrow,
+        # EXTEND+DELETE (forward DEL 0x7F), and TRUE VIDEO (Tab 0x09)
+        runner.type_text("AB?")
+        ok, scr = runner.wait_for("AB?First native Next line")
+        if not ok:
+            print(
+                f"[-] Step 5: Symbol Shift '?' (SS+C) failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+        runner.press_delete_bs()
+        ok, scr = runner.wait_for("ABFirst native Next line")
+        if not ok or "AB?First" in scr:
+            print(
+                f"[-] Step 5: DELETE (BS 0x08) delete-left failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+        runner.press_shifted(ord("5"), hold=0.08, settle=0.18)  # Left Arrow
+        runner.press_extend_del()
+        ok, scr = runner.wait_for("AFirst native Next line")
+        if not ok or "ABFirst" in scr:
+            print(
+                f"[-] Step 5: EXTEND+DELETE (DEL 0x7F) forward-del failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+        runner.press_delete_bs()
+        ok, scr = runner.wait_for("First native Next line")
+        if not ok or "AFirst" in scr:
+            print(
+                f"[-] Step 5: Second DELETE (BS 0x08) failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+        runner.press_true_video()
+        ok, scr = runner.wait_for("        First native Next line")
+        if not ok:
+            print(
+                f"[-] Step 5: TRUE VIDEO (Tab 0x09) failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+        runner.press_delete_bs()
+        ok, scr = runner.wait_for("First native Next line")
+        if not ok or "        First" in scr:
+            print(
+                f"[-] Step 5: DELETE after TRUE VIDEO Tab failed. "
+                f"Buffer: {repr(scr[:240])}",
+                flush=True,
+            )
+            return False
+
         # Insert new top line with text
         runner.type_text("NEX EDIT")
         runner.press_key(KEY_ENTER, settle=0.35)
@@ -433,7 +508,7 @@ def run_suite():
                 flush=True,
             )
             return False
-        print("[+] Step 5: EXTEND Ctrl chords, HELPNEXT.OVL, edit verified.",
+        print("[+] Step 5: Next key parity, HELPNEXT.OVL, and edit verified.",
               flush=True)
 
         # Step 6: Save File (Ctrl+S -> OUT_NEX.TXT) and verify host bytes
@@ -448,9 +523,9 @@ def run_suite():
                 flush=True,
             )
             return False
-        # Clear default filename (Ctrl+U in input? Use Backspace x 12)
+        # Clear default filename via DELETE (Backspace 0x08)
         for _ in range(14):
-            runner.press_shifted(ord("0"), hold=0.05, settle=0.08)
+            runner.press_delete_bs()
         runner.type_text("out_nex.txt")
         runner.press_key(KEY_ENTER, settle=0.8)
         ok, scr = runner.wait_for("A:OUT_NEX.TXT")
@@ -488,20 +563,38 @@ def run_suite():
         print("[+] Step 6: OUT_NEX.TXT saved with 100% exact byte fidelity.",
               flush=True)
 
-        # Step 7: Close to Splash (Ctrl+W) and clean soft-reset exit ('q')
-        print("[*] Step 7: Verifying Ctrl+W close and clean 'q' exit...",
+        # Step 7: Verify BREAK (ESC) editor->splash, EDIT (Ctrl+W) close, 'q'
+        print("[*] Step 7: Verifying BREAK (ESC), EDIT (^W), and 'q' exit...",
               flush=True)
-        runner.press_extend("w")
+        runner.press_esc()
         ok, scr = runner.wait_for("SE - Screen Editor")
         if not ok:
             print(
-                f"[-] Step 7: Ctrl+W return to Splash failed. "
+                f"[-] Step 7: BREAK (ESC) return to Splash failed. "
+                f"Buffer: {repr(scr[-400:])}",
+                flush=True,
+            )
+            return False
+        runner.press_key(ord("e"), settle=0.4)
+        ok, scr = runner.wait_for("A:OUT_NEX.TXT")
+        if not ok:
+            print(
+                f"[-] Step 7: Re-enter editor from Splash failed. "
+                f"Buffer: {repr(scr[-400:])}",
+                flush=True,
+            )
+            return False
+        runner.press_edit()
+        ok, scr = runner.wait_for(["SE - Screen Editor", "(Untitled)"])
+        if not ok:
+            print(
+                f"[-] Step 7: EDIT (Ctrl+W) close to Splash failed. "
                 f"Buffer: {repr(scr[-400:])}",
                 flush=True,
             )
             return False
         runner.press_key(ord("q"), settle=0.5)
-        print("[+] Step 7: Clean close to Splash and exit verified.",
+        print("[+] Step 7: BREAK (ESC), EDIT (^W) close, and exit verified.",
               flush=True)
 
         elapsed = time.time() - t0
