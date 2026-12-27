@@ -414,12 +414,14 @@ def run_suite():
             )
             return False
         time.sleep(0.25)
-        # Clear A: from box and descend into SUBDIR/ (uppercase on Linux host)
+        # Clear A: from box and descend into SUBDIR/ (text-box stays text-box)
         for _ in range(6):
             runner.press_delete_bs()
         runner.type_text("SUBDIR/")
         runner.press_key(KEY_ENTER, settle=0.6)
-        ok, scr = runner.wait_for(["../", "DEEP.TXT", "[C:                  ]"])
+        ok, scr = runner.wait_for(
+            ["../", "DEEP.TXT", "[C:                  ]", "[TAB]=Select File"]
+        )
         if not ok:
             print(
                 f"[-] Step 4: Subdirectory descent into SUBDIR/ failed. "
@@ -428,7 +430,7 @@ def run_suite():
             )
             return False
         time.sleep(0.25)
-        # Ascend back to C:/ via ..
+        # Ascend back to C:/ via .. (text-box stays text-box)
         runner.type_text("..")
         runner.press_key(KEY_ENTER, settle=0.6)
         ok, scr = runner.wait_for(
@@ -436,6 +438,7 @@ def run_suite():
                 "OPEN FILE (DIRECTORY - DRIVE C:/)",
                 "SAMPLE.TXT",
                 "[C:                  ]",
+                "[TAB]=Select File",
             ]
         )
         if not ok:
@@ -446,7 +449,78 @@ def run_suite():
             )
             return False
         time.sleep(0.25)
-        runner.type_text("sample.txt")
+        # TAB highlight nav: enter SUBDIR/ & ascend via ../ staying in TAB mode
+        runner.press_true_video()
+        ok, scr = runner.wait_for("[TAB]=Edit Name  [Enter]=OK")
+        if not ok:
+            print(
+                f"[-] Step 4: Failed to activate TAB highlight mode. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        found_sub = False
+        for _ in range(10):
+            scr = "\n".join(runner.read_tilemap()[0])
+            if "[C:SUBDIR/" in scr:
+                found_sub = True
+                break
+            runner.press_shifted(ord("8"), hold=0.08, settle=0.22)  # Right
+        if not found_sub:
+            print(
+                f"[-] Step 4: TAB highlight failed to reach SUBDIR/. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
+        runner.press_key(KEY_ENTER, settle=0.6)
+        ok, scr = runner.wait_for(
+            [
+                "../",
+                "DEEP.TXT",
+                "[C:../",
+                "[TAB]=Edit Name  [Enter]=OK",
+            ]
+        )
+        if not ok:
+            print(
+                f"[-] Step 4: TAB mode did not persist into SUBDIR/. "
+                f"Buffer: {repr(scr[:1600])}",
+                flush=True,
+            )
+            return False
+        time.sleep(0.25)
+        # Press Enter directly on highlighted ../ -> ascend staying in TAB mode
+        runner.press_key(KEY_ENTER, settle=0.6)
+        ok, scr = runner.wait_for(
+            [
+                "OPEN FILE (DIRECTORY - DRIVE C:/)",
+                "SAMPLE.TXT",
+                "[TAB]=Edit Name  [Enter]=OK",
+            ]
+        )
+        if not ok:
+            print(
+                f"[-] Step 4: TAB mode did not persist ascending via ../. "
+                f"Buffer: {repr(scr[:1600])}",
+                flush=True,
+            )
+            return False
+        # Arrow in TAB highlight mode to SAMPLE.TXT and press Enter to open
+        found_sample = False
+        for _ in range(10):
+            scr = "\n".join(runner.read_tilemap()[0])
+            if "[C:SAMPLE.TXT" in scr:
+                found_sample = True
+                break
+            runner.press_shifted(ord("8"), hold=0.08, settle=0.22)  # Right
+        if not found_sample:
+            print(
+                f"[-] Step 4: TAB highlight failed to reach SAMPLE.TXT. "
+                f"Buffer: {repr(scr[:1200])}",
+                flush=True,
+            )
+            return False
         runner.press_key(KEY_ENTER, settle=0.6)
         ok, scr = runner.wait_for(
             [
@@ -464,8 +538,8 @@ def run_suite():
                 flush=True,
             )
             return False
-        print("[+] Step 4: C:/ browser, subdir nav, and SAMPLE.TXT verified.",
-              flush=True)
+        print("[+] Step 4: C:/ browser, persistent TAB subdir nav, and "
+              "SAMPLE.TXT verified.", flush=True)
 
         # Step 5: EXTEND Ctrl chords (Ctrl+K Help, Ctrl+G, Ctrl+T, Edit)
         print("[*] Step 5: Testing EXTEND Ctrl chords, HELPNEXT.OVL, edit...",
@@ -585,7 +659,7 @@ def run_suite():
               flush=True)
         runner.press_extend("s")
         ok, scr = runner.wait_for(
-            ["Enter filename to save:", "[C:SAMPLE.TXT"]
+            ["Enter filename to save:", "[C:SAMPLE.TXT", "[TAB]=Select File"]
         )
         if not ok or "C0:" in scr:
             print(
