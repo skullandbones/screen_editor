@@ -137,6 +137,7 @@ CPM_UPPER_83_RE = re.compile(r"^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$")
 TAG_RE = re.compile(r"^[A-Z0-9_-]{1,12}$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,48}$")
 DRIVE_DU_RE = re.compile(r"^[A-P]([0-9]|1[0-5]):$")
+MACHINE_RE = re.compile(r"^[A-Z0-9_-]{1,16}$")
 
 
 def normalize_drive_du(raw: str) -> Optional[str]:
@@ -147,6 +148,37 @@ def normalize_drive_du(raw: str) -> Optional[str]:
     if DRIVE_DU_RE.match(val):
         return val
     return None
+
+
+def normalize_machine_tag(raw: str) -> str:
+    """Normalizes a bridge machine ID ('NEXT', 'SC131', 'RC2014', etc.).
+
+    Returns '' for empty, 'ANY', or '*' (unfiltered). Raises ValueError on
+    invalid characters or length.
+    """
+    val = raw.strip().upper()
+    if not val or val in ("ANY", "*"):
+        return ""
+    if not MACHINE_RE.match(val):
+        raise ValueError(
+            f"Invalid machine tag '{raw}' "
+            f"(use 1-16 chars A-Z/0-9/_/- or ANY)."
+        )
+    return val
+
+
+def parse_machines_value(raw: str) -> Tuple[str, ...]:
+    """Parses comma/space-separated MACHINES= tags into normalized tuple."""
+    out: List[str] = []
+    for tok in re.split(r"[,\s]+", raw.strip()):
+        val = tok.strip().upper()
+        if not val:
+            continue
+        if val in ("ANY", "*"):
+            return ("ANY",)
+        if MACHINE_RE.match(val) and val not in out:
+            out.append(val)
+    return tuple(out)
 
 # Dedicated repository tag permitted to version and sync CP/M system tools.
 CPMTOOLS_TAG = "CPMTOOLS"
@@ -473,6 +505,7 @@ class RepoConfig:
     clone_mode: str = ""
     allow_tools: bool = False
     no_dirs: bool = False
+    machines: Tuple[str, ...] = ()
     drive: str = ""
     parent_tag: str = ""
     is_worktree: bool = False
@@ -481,6 +514,15 @@ class RepoConfig:
     @property
     def is_tools_repo(self) -> bool:
         return self.allow_tools or self.tag == CPMTOOLS_TAG
+
+    def matches_machine(self, machine: str) -> bool:
+        """Returns True if this repo is eligible for the bridge machine."""
+        bridge = machine.strip().upper()
+        if not bridge or bridge in ("ANY", "*"):
+            return True
+        if not self.machines:
+            return False
+        return "ANY" in self.machines or bridge in self.machines
 
     @property
     def sync_dir(self) -> str:
@@ -561,9 +603,12 @@ class CpnetGitService:
         mapped_max_files: int = DEFAULT_MAPPED_MAX_FILES,
         max_worktrees: int = DEFAULT_MAX_WORKTREES,
         require_crypto: bool = False,
+        machine: str = "",
     ) -> None:
         self.enabled = enabled
         self.require_crypto = bool(require_crypto)
+        self.machine = normalize_machine_tag(machine)
+        self._warned_untagged: Set[str] = set()
         self.git_root = os.path.abspath(git_root) if git_root else ""
         self._term_service = term_service
         self._auth_checker = auth_checker
@@ -630,6 +675,7 @@ class CpnetGitService:
         clone_mode = ""
         allow_tools = False
         no_dirs = False
+        machines: Tuple[str, ...] = ()
         try:
             with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
                 for raw in fp:
@@ -672,6 +718,17 @@ class CpnetGitService:
                             allow_tools = v.lower() in ("1", "true", "yes")
                         elif k == "NO_DIRS":
                             no_dirs = v.lower() in ("1", "true", "yes")
+                        elif k in ("MACHINE", "MACHINES"):
+                            parsed_m = parse_machines_value(v)
+                            if parsed_m:
+                                if "ANY" in parsed_m or "ANY" in machines:
+                                    machines = ("ANY",)
+                                else:
+                                    merged_m = list(machines)
+                                    for tok in parsed_m:
+                                        if tok not in merged_m:
+                                            merged_m.append(tok)
+                                    machines = tuple(merged_m)
         except OSError:
             return None
         if not tag:
@@ -687,6 +744,7 @@ class CpnetGitService:
             clone_mode=clone_mode,
             allow_tools=allow_tools,
             no_dirs=no_dirs,
+            machines=machines,
         )
 
     def _resolve_git_dir(self, repo_dir: str) -> str:
@@ -814,6 +872,21 @@ class CpnetGitService:
         except OSError:
             return False
 
+    def _machine_allows(self, cfg: RepoConfig) -> bool:
+        """Checks repo compatibility against self.machine with host log."""
+        if cfg.matches_machine(self.machine):
+            return True
+        if not cfg.machines and cfg.repo_dir not in self._warned_untagged:
+            self._warned_untagged.add(cfg.repo_dir)
+            bname = os.path.basename(cfg.repo_dir) or cfg.repo_dir
+            print(
+                f"[*] [CP/NET-GIT] Skipping untagged repo [{cfg.tag}] "
+                f"({bname}) for machine '{self.machine}'; add "
+                f"MACHINES={self.machine} or MACHINES=ANY to CONFIG.GIT.",
+                flush=True,
+            )
+        return False
+
     def discover_all_repos(self) -> List[RepoConfig]:
         """Scans git_root for all (TAG, DRIVE) primary repos & worktrees."""
         found: List[RepoConfig] = []
@@ -853,6 +926,8 @@ class CpnetGitService:
             cfg.drive = bind.get("drive", "")
             cfg.parent_tag = ""
             primary_by_common[git_dir] = cfg
+            if not self._machine_allows(cfg):
+                continue
             key = (cfg.tag, cfg.drive)
             if key not in seen_keys:
                 seen_keys.add(key)
@@ -899,15 +974,23 @@ class CpnetGitService:
                     no_dirs=(
                         parent_cfg.no_dirs if parent_cfg else False
                     ),
+                    machines=(
+                        parent_cfg.machines if parent_cfg else ()
+                    ),
                 )
-            elif bind.get("tag"):
-                cfg.tag = bind["tag"]
+            else:
+                if bind.get("tag"):
+                    cfg.tag = bind["tag"]
+                if not cfg.machines and parent_cfg and parent_cfg.machines:
+                    cfg.machines = parent_cfg.machines
             cfg.git_dir = git_dir
             cfg.is_worktree = True
             cfg.drive = bind.get("drive", "")
             cfg.parent_tag = bind.get("parent_tag", "") or (
                 parent_cfg.tag if parent_cfg else cfg.tag
             )
+            if not self._machine_allows(cfg):
+                continue
             key = (cfg.tag, cfg.drive)
             if key not in seen_keys:
                 seen_keys.add(key)
@@ -1564,6 +1647,8 @@ class CpnetGitService:
                 lines.append("ALLOW_TOOLS=1")
             if cfg.no_dirs:
                 lines.append("NO_DIRS=1")
+            if cfg.machines:
+                lines.append(f"MACHINES={','.join(cfg.machines)}")
             if cfg.drive:
                 lines.append(f"DRIVE={cfg.drive}")
             br = self._current_branch(cfg)
@@ -3110,6 +3195,14 @@ class CpnetGitService:
                 and os.path.abspath(existing.repo_dir)
                 != os.path.abspath(target)):
             return bytes([GIT_ERR_BAD_REPO])
+        cfg_path = os.path.join(target, "CONFIG.GIT")
+        if os.path.exists(cfg_path):
+            target_cfg = self._parse_repo_config(target)
+            if (
+                target_cfg is not None
+                and not target_cfg.matches_machine(self.machine)
+            ):
+                return bytes([GIT_ERR_BAD_REPO])
         try:
             os.makedirs(target, exist_ok=True)
             res = subprocess.run(
@@ -3124,10 +3217,12 @@ class CpnetGitService:
             if res.returncode != 0:
                 return bytes([GIT_ERR_GENERAL])
             self._ensure_git_identity(target)
-            cfg_path = os.path.join(target, "CONFIG.GIT")
             if not os.path.exists(cfg_path):
+                init_lines = [f"[{tag}]", "EOL=CRLF", "AUTOSYNC=1"]
+                if self.machine:
+                    init_lines.append(f"MACHINES={self.machine}")
                 with open(cfg_path, "w", encoding="ascii") as fp:
-                    fp.write(f"[{tag}]\nEOL=CRLF\nAUTOSYNC=1\n")
+                    fp.write("\n".join(init_lines) + "\n")
             self._ensure_control_files_excluded(target)
             if drive_du:
                 gd = self._resolve_git_dir(target)
@@ -3665,10 +3760,13 @@ class CpnetGitService:
             "ALLOW_TOOLS=1\n" if (job.flags & CLONE_ALLOW_TOOLS) else ""
         )
         nodirs_line = "NO_DIRS=1\n" if conv_no_dirs else ""
+        machines_line = (
+            f"MACHINES={self.machine}\n" if self.machine else ""
+        )
         with open(cfg_path, "w", encoding="ascii") as fp:
             fp.write(
                 f"[{job.tag}]\nEOL=CRLF\nAUTOSYNC=1\n"
-                f"{subdir_line}{tools_line}{nodirs_line}"
+                f"{subdir_line}{tools_line}{nodirs_line}{machines_line}"
                 f"MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
             )
         subprocess.run(
@@ -3894,6 +3992,8 @@ class CpnetGitService:
                 cfg_lines.append("ALLOW_TOOLS=1")
             if no_dirs_opt:
                 cfg_lines.append("NO_DIRS=1")
+            if self.machine:
+                cfg_lines.append(f"MACHINES={self.machine}")
             if map_names:
                 cfg_lines.append("MAP_NAMES=1")
                 cfg_lines.append(f"MAX_FILE_KB={job.max_file_kb}")

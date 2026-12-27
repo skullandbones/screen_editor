@@ -900,6 +900,7 @@ class CpnetSerialServer:
         git_root: Optional[str] = None,
         git_service: Optional[CpnetGitService] = None,
         git_session_ttl: float = DEFAULT_GIT_SESSION_TTL,
+        git_machine: str = "",
         allow_insecure_auth: bool = False,
         psk_file: Optional[str] = None,
         host_id_file: Optional[str] = None,
@@ -929,6 +930,7 @@ class CpnetSerialServer:
             term_service=self.term_service,
             session_ttl=git_session_ttl,
             require_crypto=self.require_crypto,
+            machine=git_machine,
         )
         if self.require_crypto:
             self.git_service.require_crypto = True
@@ -988,6 +990,12 @@ class CpnetSerialServer:
         self._thread.start()
         print(f"[+] [CP/NET] Virtual disk server started on "
               f"{self._endpoint} -> {self.bdos.root_dir}", flush=True)
+        if self.git_service.enabled and self.git_service.machine:
+            print(
+                f"[+] [CP/NET-GIT] Machine filter: "
+                f"{self.git_service.machine}",
+                flush=True,
+            )
 
     def request_stop(self) -> None:
         """Signals the background server loop to stop cleanly."""
@@ -1237,6 +1245,14 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--git-machine",
+        default="",
+        help=(
+            "Machine tag for CP/NET-GIT repo filtering "
+            "(e.g. NEXT, SC131, RC2014, or ANY to disable)."
+        ),
+    )
+    parser.add_argument(
         "--allow-insecure-auth",
         action="store_true",
         help=(
@@ -1282,24 +1298,29 @@ def main() -> int:
     if args.allow_insecure_wifi:
         req_crypto = False
 
-    srv = CpnetSerialServer(
-        root_dir=args.root,
-        endpoint=args.endpoint,
-        baudrate=args.baud,
-        rtscts=not args.no_rtscts,
-        verbose=args.verbose,
-        enable_shell=args.enable_shell,
-        shell_user=args.shell_user,
-        shell_auth_file=args.shell_auth_file,
-        shell_histfile=args.shell_histfile,
-        enable_git=args.enable_git,
-        git_root=args.git_root,
-        git_session_ttl=args.git_session_ttl,
-        allow_insecure_auth=args.allow_insecure_auth,
-        psk_file=args.psk_file,
-        host_id_file=args.host_id_file,
-        require_crypto=req_crypto,
-    )
+    try:
+        srv = CpnetSerialServer(
+            root_dir=args.root,
+            endpoint=args.endpoint,
+            baudrate=args.baud,
+            rtscts=not args.no_rtscts,
+            verbose=args.verbose,
+            enable_shell=args.enable_shell,
+            shell_user=args.shell_user,
+            shell_auth_file=args.shell_auth_file,
+            shell_histfile=args.shell_histfile,
+            enable_git=args.enable_git,
+            git_root=args.git_root,
+            git_session_ttl=args.git_session_ttl,
+            git_machine=args.git_machine,
+            allow_insecure_auth=args.allow_insecure_auth,
+            psk_file=args.psk_file,
+            host_id_file=args.host_id_file,
+            require_crypto=req_crypto,
+        )
+    except ValueError as exc:
+        print(f"[-] Error: {exc}", file=sys.stderr, flush=True)
+        return 2
     stop_now = threading.Event()
 
     def _on_signal(_signum: int, _frame) -> None:
