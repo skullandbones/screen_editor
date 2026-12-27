@@ -156,8 +156,12 @@ def test_next_nex():
     assert version == b"V1.2", f"Unexpected version: {version}"
     assert ram_req == 0, f"RAM required must be 0 (768K), got {ram_req}"
     assert num_banks == 4, f"Expected 4 banks, got {num_banks}"
-    assert occupied_banks == [0, 8, 9, 10], (
+    assert occupied_banks == [12, 13, 14, 15], (
         f"Unexpected banks: {occupied_banks}"
+    )
+    assert hdr[139] == 15, f"Expected entryBank 15, got {hdr[139]}"
+    assert tuple(hdr[135:138]) == (3, 0, 0), (
+        f"Expected core version 3.0.0, got {tuple(hdr[135:138])}"
     )
     assert pc == 0xFF80, f"Expected PC 0xFF80, got 0x{pc:04X}"
     assert sp == 0xFF00, f"Expected SP 0xFF00, got 0x{sp:04X}"
