@@ -38,7 +38,12 @@ from tests.hil.cpnet_crypto import (
     x25519_keypair,
     x25519_shared_secret,
 )
-from tests.hil.cpnet_git import FNC_GIT_PROBE
+from tests.hil.cpnet_git import (
+    CAP_RESUMED,
+    FNC_GIT_PROBE,
+    FNC_GIT_SYNC_META,
+    GIT_OK,
+)
 from tests.hil.cpnet_server import (
     CpnetPacket,
     CpnetSerialServer,
@@ -64,7 +69,14 @@ from tests.hil.cpnet_server import (
     recv_packet,
     send_packet,
 )
-from tests.hil.cpnet_term import FNC_TERM_OPEN, TERM_ERR_AUTH, TERM_OK
+from tests.hil.cpnet_term import (
+    AUTH_MODE_ENC_PASS,
+    FNC_TERM_AUTH,
+    FNC_TERM_OPEN,
+    TERM_ERR_AUTH,
+    TERM_OK,
+    create_auth_file_entry,
+)
 from tests.hil.serial_driver import TcpClientSocketTransport
 
 CLIENT_SID = 0xFF
@@ -716,6 +728,146 @@ def step7_git_probe_over_wifi(tmp_dir: str) -> bool:
     return True
 
 
+def _rpc_sec_ext(tr, crypto: CryptoSession, inner_fnc: int, payload: bytes):
+    """Sends encrypted FMT=0x82 request for any inner_fnc and opens reply."""
+    wire = crypto.seal(True, SERVER_DID, CLIENT_SID, inner_fnc, payload)
+    pkt = CpnetPacket(
+        fmt=FMT_SEC_REQ, did=SERVER_DID, sid=CLIENT_SID, fnc=0, payload=wire
+    )
+    if not send_packet(tr, pkt, timeout=3.0, retries=3):
+        return None
+    resp = recv_packet(tr, poll_timeout=3.0, byte_timeout=3.0)
+    if resp is None or resp.fmt != FMT_SEC_RESP:
+        return None
+    opened = crypto.open(False, CLIENT_SID, SERVER_DID, resp.payload)
+    if opened is None or opened[0] != inner_fnc:
+        return None
+    return opened[1]
+
+
+def step8_gitnext_io_mode_and_resume(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 8: Verifying GITNEXT forced-crypto IO mode & token resume...",
+        flush=True,
+    )
+    root_g = os.path.join(tmp_dir, "root_git_enc")
+    os.makedirs(root_g, exist_ok=True)
+    host_id = os.path.join(tmp_dir, "host_git_enc.id")
+    auth_file = os.path.join(tmp_dir, "git_wifi.auth")
+    with open(auth_file, "w", encoding="utf-8") as fp:
+        fp.write(create_auth_file_entry("nextuser", "NextPass99!"))
+    os.chmod(auth_file, 0o600)
+
+    with CpnetSerialServer(
+        root_dir=root_g,
+        endpoint="listen://127.0.0.1:0",
+        enable_git=True,
+        git_root=root_g,
+        shell_user="nextuser",
+        shell_auth_file=auth_file,
+        host_id_file=host_id,
+    ) as srv_g:
+        tr = TcpClientSocketTransport(
+            "127.0.0.1", srv_g.listen_port, timeout=3.0
+        )
+        try:
+            crypto, _, kresp = _do_keyex(tr)
+            if crypto is None:
+                print(
+                    f"[-] Step 8: Keyex failed. Buffer: {repr(kresp)}",
+                    flush=True,
+                )
+                return False
+
+            # Encrypted AUTH_MODE_ENC_PASS login
+            u = b"nextuser"
+            p = b"NextPass99!"
+            auth_pl = (
+                bytes([crypto.sess_id, AUTH_MODE_ENC_PASS, len(u)])
+                + u
+                + bytes([len(p)])
+                + p
+            )
+            r_auth = _rpc_sec_ext(tr, crypto, FNC_TERM_AUTH, auth_pl)
+            if not r_auth or r_auth[0] != TERM_OK or len(r_auth) < 10:
+                print(
+                    f"[-] Step 8: Encrypted auth failed. "
+                    f"Buffer: {repr(r_auth)}",
+                    flush=True,
+                )
+                return False
+            token = r_auth[2:10]
+
+            # Client asks for fast-plain (0); listen:// MUST force enc=1!
+            r_io = _rpc_sec_ext(
+                tr, crypto, FNC_GIT_PROBE, bytes([4, crypto.sess_id, 0])
+            )
+            if r_io != bytes([GIT_OK, 1]):
+                print(
+                    f"[-] Step 8: Expected forced enc=1 reply [0, 1], "
+                    f"got {repr(r_io)}",
+                    flush=True,
+                )
+                return False
+
+            # Encrypted FNC_GIT_SYNC_META must succeed (no bogus GIT_ERR_AUTH!)
+            r_meta = _rpc_sec_ext(
+                tr,
+                crypto,
+                FNC_GIT_SYNC_META,
+                bytes([crypto.sess_id, 0, 0, 0]),
+            )
+            if not r_meta or r_meta[0] != GIT_OK:
+                print(
+                    f"[-] Step 8: Encrypted FNC_GIT_SYNC_META failed. "
+                    f"Buffer: {repr(r_meta)}",
+                    flush=True,
+                )
+                return False
+
+            # Bind ticks=0 (sub=2) and resume twice with ticks=0 (sub=1)
+            r_bind = _rpc_sec_ext(
+                tr,
+                crypto,
+                FNC_GIT_PROBE,
+                bytes([2, crypto.sess_id]) + token + b"\x00\x00\x00\x00",
+            )
+            if r_bind != bytes([GIT_OK]):
+                print(
+                    f"[-] Step 8: BIND_TICKS failed. Buffer: {repr(r_bind)}",
+                    flush=True,
+                )
+                return False
+
+            for attempt in (1, 2):
+                r_res = _rpc_sec_ext(
+                    tr,
+                    crypto,
+                    FNC_GIT_PROBE,
+                    bytes([1, crypto.sess_id]) + token + b"\x00\x00\x00\x00",
+                )
+                if (
+                    not r_res
+                    or len(r_res) < 6
+                    or r_res[0] != GIT_OK
+                    or not (r_res[5] & CAP_RESUMED)
+                ):
+                    print(
+                        f"[-] Step 8: Resume attempt {attempt} expired. "
+                        f"Buffer: {repr(r_res)}",
+                        flush=True,
+                    )
+                    return False
+        finally:
+            tr.close()
+
+    print(
+        "[+] Step 8: GITNEXT forced-crypto IO mode and token resume verified.",
+        flush=True,
+    )
+    return True
+
+
 def main() -> int:
     t0 = time.monotonic()
     if not step1_build_and_hygiene():
@@ -743,6 +895,8 @@ def main() -> int:
         if not step6_mutual_psk(tmp_dir):
             return 1
         if not step7_git_probe_over_wifi(tmp_dir):
+            return 1
+        if not step8_gitnext_io_mode_and_resume(tmp_dir):
             return 1
 
     elapsed = time.monotonic() - t0

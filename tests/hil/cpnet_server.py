@@ -928,7 +928,10 @@ class CpnetSerialServer:
             git_root=git_root or root_dir,
             term_service=self.term_service,
             session_ttl=git_session_ttl,
+            require_crypto=self.require_crypto,
         )
+        if self.require_crypto:
+            self.git_service.require_crypto = True
         self._external_transport = transport
         self._endpoint = endpoint
         self._baudrate = baudrate
