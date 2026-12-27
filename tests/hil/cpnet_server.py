@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Protocol, Tuple
 
 from .cpnet_crypto import (
+    FNC_SEC_BDOS,
     FNC_SEC_KEYEX,
     FMT_SEC_REQ,
     FMT_SEC_RESP,
@@ -38,6 +39,7 @@ from .cpnet_git import (
 from .cpnet_term import (
     CpnetTermService,
     FNC_TERM_AUTH,
+    FNC_TERM_PROBE,
     FMT_EXT_REQ,
     FMT_EXT_RESP,
     TERM_ERR_AUTH,
@@ -47,11 +49,13 @@ try:
         DEFAULT_BAUDRATE,
         DEFAULT_PORT_B,
         SerialDriver,
+        TcpListenTransport,
     )
 except (ImportError, AttributeError):
     DEFAULT_PORT_B = "/dev/ttyACM1"
     DEFAULT_BAUDRATE = 115200
     SerialDriver = None  # type: ignore[assignment,misc]
+    TcpListenTransport = None  # type: ignore[assignment,misc]
 
 try:
     from serial import SerialException
@@ -899,7 +903,11 @@ class CpnetSerialServer:
         allow_insecure_auth: bool = False,
         psk_file: Optional[str] = None,
         host_id_file: Optional[str] = None,
+        require_crypto: Optional[bool] = None,
     ) -> None:
+        if require_crypto is None:
+            require_crypto = endpoint.startswith("listen://")
+        self.require_crypto = bool(require_crypto)
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self.term_service = term_service or CpnetTermService(
             enabled=enable_shell,
@@ -907,13 +915,13 @@ class CpnetSerialServer:
             allowed_user=shell_user,
             auth_file=shell_auth_file,
             cwd=root_dir,
-            allow_ext_auth=enable_git,
+            allow_ext_auth=(enable_git or self.require_crypto),
             allow_insecure_auth=allow_insecure_auth,
             psk_file=psk_file,
             host_id_file=host_id_file,
             hist_file=shell_histfile,
         )
-        if enable_git:
+        if enable_git or self.require_crypto:
             self.term_service.allow_ext_auth = True
         self.git_service = git_service or CpnetGitService(
             enabled=enable_git,
@@ -927,28 +935,46 @@ class CpnetSerialServer:
         self._verbose = verbose
         self._rtscts = rtscts
         self._driver: Optional[SerialDriver] = None
+        self._listen_transport: Optional[TcpListenTransport] = None
         self._transport: Optional[ByteTransport] = transport
         self._stop_evt = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self.packets_served = 0
 
+    @property
+    def listen_port(self) -> Optional[int]:
+        """Returns bound TCP port when running in listen:// mode."""
+        if self._listen_transport is not None:
+            return self._listen_transport.bound_port
+        return None
+
     def start(self) -> None:
-        """Opens Port B transport (if needed) and starts the server thread."""
+        """Opens Port B or listen:// transport and starts the server thread."""
         if self._external_transport is None:
-            if SerialDriver is None:
-                raise RuntimeError(
-                    "SerialDriver unavailable (install pyserial for HIL)."
+            if self._endpoint.startswith("listen://"):
+                if TcpListenTransport is None:
+                    raise RuntimeError("TcpListenTransport unavailable.")
+                self._listen_transport = TcpListenTransport(
+                    endpoint=self._endpoint,
+                    stop_evt=self._stop_evt,
                 )
-            self._driver = SerialDriver(
-                endpoint=self._endpoint,
-                baudrate=self._baudrate,
-                timeout=0.1,
-                rtscts=self._rtscts,
-            )
-            self._driver.open()
-            self._transport = SerialDriverTransport(
-                self._driver, stop_evt=self._stop_evt
-            )
+                self._listen_transport.open()
+                self._transport = self._listen_transport
+            else:
+                if SerialDriver is None:
+                    raise RuntimeError(
+                        "SerialDriver unavailable (install pyserial for HIL)."
+                    )
+                self._driver = SerialDriver(
+                    endpoint=self._endpoint,
+                    baudrate=self._baudrate,
+                    timeout=0.1,
+                    rtscts=self._rtscts,
+                )
+                self._driver.open()
+                self._transport = SerialDriverTransport(
+                    self._driver, stop_evt=self._stop_evt
+                )
 
         self._stop_evt.clear()
         self._thread = threading.Thread(
@@ -979,6 +1005,9 @@ class CpnetSerialServer:
             self._thread.join(timeout=3.0)
             self._thread = None
         self.term_service.close_all()
+        if self._listen_transport is not None:
+            self._listen_transport.close()
+            self._listen_transport = None
         if self._driver is not None:
             self._driver.close()
             self._driver = None
@@ -1015,7 +1044,21 @@ class CpnetSerialServer:
                         )
                     else:
                         crypto, inner_fnc, inner_pl = opened
-                        if FNC_GIT_PROBE <= inner_fnc <= FNC_GIT_WORKTREE:
+                        if inner_fnc == FNC_SEC_BDOS:
+                            if not inner_pl:
+                                ext_pl = bytes([0xFF])
+                            else:
+                                bdos_req = CpnetPacket(
+                                    fmt=FMT_REQUEST,
+                                    did=req.did,
+                                    sid=req.sid,
+                                    fnc=inner_pl[0],
+                                    payload=inner_pl[1:],
+                                )
+                                ext_pl = self.bdos.handle_packet(
+                                    bdos_req
+                                ).payload
+                        elif FNC_GIT_PROBE <= inner_fnc <= FNC_GIT_WORKTREE:
                             ext_pl = self.git_service.handle_payload(
                                 req.sid, inner_fnc, inner_pl, encrypted=True
                             )
@@ -1038,7 +1081,11 @@ class CpnetSerialServer:
                             payload=sealed,
                         )
                 elif req.fmt == FMT_EXT_REQ:
-                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_WORKTREE:
+                    if self.require_crypto and req.fnc not in (
+                        FNC_SEC_KEYEX, FNC_TERM_PROBE, FNC_GIT_PROBE
+                    ):
+                        ext_pl = bytes([TERM_ERR_AUTH])
+                    elif FNC_GIT_PROBE <= req.fnc <= FNC_GIT_WORKTREE:
                         ext_pl = self.git_service.handle_payload(
                             req.sid, req.fnc, req.payload, encrypted=False
                         )
@@ -1054,7 +1101,23 @@ class CpnetSerialServer:
                         payload=ext_pl,
                     )
                 else:
-                    resp = self.bdos.handle_packet(req)
+                    if self.require_crypto:
+                        if self._verbose:
+                            print(
+                                f"[-] [CP/NET-SEC] Rejected plaintext "
+                                f"FMT=0x{req.fmt:02X} fnc={req.fnc} "
+                                f"(CP/NET-SEC v2.0 required).",
+                                flush=True,
+                            )
+                        resp = CpnetPacket(
+                            fmt=FMT_RESPONSE,
+                            did=req.sid,
+                            sid=self.bdos.server_id,
+                            fnc=req.fnc,
+                            payload=bytes([0xFF]),
+                        )
+                    else:
+                        resp = self.bdos.handle_packet(req)
                 # Brief turnaround gap after recv_packet's final ACK so
                 # 1-byte-RDR UARTs (Z180 ASCI1) consume ACK before ENQ.
                 time.sleep(0.004)
@@ -1112,7 +1175,10 @@ def main() -> int:
     parser.add_argument(
         "--endpoint",
         default=DEFAULT_PORT_B,
-        help=f"Serial device or tcp://host:port (default: {DEFAULT_PORT_B}).",
+        help=(
+            f"Serial device, tcp://host:port, or listen://host:port "
+            f"(default: {DEFAULT_PORT_B})."
+        ),
     )
     parser.add_argument(
         "--baud",
@@ -1186,11 +1252,32 @@ def main() -> int:
         help="Optional 0600 32-byte host identity seed for stable Host ID.",
     )
     parser.add_argument(
+        "--require-crypto",
+        action="store_true",
+        default=None,
+        help=(
+            "Reject plaintext FMT=0x00 BDOS requests and require "
+            "CP/NET-SEC v2.0 FMT=0x82/0x83 (default ON for listen://)."
+        ),
+    )
+    parser.add_argument(
+        "--allow-insecure-wifi",
+        action="store_true",
+        help=(
+            "Disable mandatory CP/NET-SEC v2.0 enforcement on listen:// "
+            "TCP sockets (NOT recommended)."
+        ),
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Log every CP/NET packet, RX error, and TX retry.",
     )
     args = parser.parse_args()
+
+    req_crypto = args.require_crypto
+    if args.allow_insecure_wifi:
+        req_crypto = False
 
     srv = CpnetSerialServer(
         root_dir=args.root,
@@ -1208,6 +1295,7 @@ def main() -> int:
         allow_insecure_auth=args.allow_insecure_auth,
         psk_file=args.psk_file,
         host_id_file=args.host_id_file,
+        require_crypto=req_crypto,
     )
     stop_now = threading.Event()
 

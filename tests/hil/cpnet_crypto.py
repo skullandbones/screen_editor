@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 FMT_SEC_REQ = 0x82
 FMT_SEC_RESP = 0x83
 FNC_SEC_KEYEX = 0x17
+FNC_SEC_BDOS = 0x30
 
 CAP_CRYPTO_V2 = 0x20
 CAP_CRYPTO_REQ = 0x40
