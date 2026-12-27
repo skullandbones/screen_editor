@@ -26,6 +26,7 @@ ESX_SYS_F_FSTAT		EQU	161	; F_FSTAT: Get open file status/size
 ESX_SYS_F_OPENDIR	EQU	163	; F_OPENDIR: Open directory stream
 ESX_SYS_F_READDIR	EQU	164	; F_READDIR: Read directory entry
 ESX_SYS_F_GETCWD	EQU	168	; F_GETCWD: Get current directory path
+ESX_SYS_F_CHDIR		EQU	169	; F_CHDIR: Change directory
 ESX_SYS_F_UNLINK	EQU	173	; F_UNLINK (0xAD): Delete file
 
 ; File Access Modes
@@ -51,6 +52,13 @@ NEXT_SEEK_B3:		DB	0
 NEXT_CUR_HANDLE:	DB	0
 NEXT_CS_FCB:		DW	0
 NEXT_SEARCH_FCB:	DW	0
+NEXT_DRV_INITED:	DB	0
+NEXT_HAS_DRV_PREFIX:	DB	0	; 1 on real NextZXOS ("C:/..."), 0 leg.
+NEXT_EMIT_DOTDOT:	DB	0	; 1 to emit synthetic "../" dir entry
+NEXT_DIR_ESX_DRV:	DB	0	; Active esxDOS drive for dir search
+NEXT_TMP_ESX_DRV:	DB	0	; Scratch esxDOS drive byte
+NEXT_DIR_TMP_DRV:	DB	0	; Scratch 1-based drive (1..16)
+NEXT_DIR_LAST_SLASH:	DW	0	; Last '/' pointer in NEXT_ESX_PATH_BUF
 
 ; Dedicated $8000..$BFFF buffers owned by hal_next_esx_tramp.asm
 NEXT_DIR_ENTRY_BUF	EQU	NEXT_ESX_DIR_BUF	; 64 bytes
@@ -83,11 +91,11 @@ NATIVE_BDOS_ENTRY:
 	CP 14				; BDOS 14: Select Disk
 	JR Z,NBDOS_SELECT_DISK
 	CP 32				; BDOS 32: Get/Set User Area
-	JR Z,NBDOS_GETSET_USER
+	JP Z,NBDOS_GETSET_USER
 	CP 12				; BDOS 12: Return Version
-	JR Z,NBDOS_VERSION
+	JP Z,NBDOS_VERSION
 	CP 24				; BDOS 24: Return Login Vector
-	JR Z,NBDOS_LOGIN_VEC
+	JP Z,NBDOS_LOGIN_VEC
 	CP 15				; BDOS 15: Open File
 	JP Z,NBDOS_OPEN_FILE
 	CP 16				; BDOS 16: Close File
@@ -130,12 +138,33 @@ NBDOS_SET_DMA:
 	RET
 
 NBDOS_GET_DISK:
+	CALL NATIVE_INIT_DRIVE
 	LD A,(CURRENT_DEFAULT_DRIVE)
 	RET
 
 NBDOS_SELECT_DISK:
 	LD A,E
 	LD (CURRENT_DEFAULT_DRIVE),A
+	LD A,(NEXT_HAS_DRV_PREFIX)
+	OR A
+	JR Z,NSD_DONE
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH IX
+	LD A,E
+	INC A				; 1..16
+	CALL NATIVE_DRIVE_TO_ESX
+	PUSH AF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_M_GETSETDRV
+	POP AF
+	CALL NATIVE_REFRESH_CWD_ESX
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+NSD_DONE:
 	XOR A
 	RET
 
@@ -372,17 +401,96 @@ FTP_END:
 ;------------------------------------------------------------------------------
 NBDOS_OPEN_FILE:
 	PUSH DE
+	LD A,(DE)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD (NEXT_TMP_ESX_DRV),A
 	LD HL,NATIVE_PATH_BUF
 	CALL FCB_TO_PATH
 	PUSH HL
 	POP IX
+	LD A,(NEXT_TMP_ESX_DRV)
+	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_OPEN
+	JR NC,NOF_OK
+	; Fallback for .OVL / .PRL in launch directory (NEXT_BOOT_CWD)
+	POP DE
+	PUSH DE
+	CALL NATIVE_IS_OVL_OR_PRL_FCB
+	JR NC,NOF_FAIL
+	LD A,(NEXT_BOOT_CWD)
+	OR A
+	JR Z,NOF_FAIL
+	LD HL,NEXT_BOOT_CWD
+	LD DE,NATIVE_PATH_BUF
+	CALL NATIVE_COPY_ZSTR63
+	; Ensure trailing '/' before appending 8.3 name
+	LD HL,NATIVE_PATH_BUF
+NOF_FB_END:
+	LD A,(HL)
+	OR A
+	JR Z,NOF_FB_AT_END
+	INC HL
+	JR NOF_FB_END
+NOF_FB_AT_END:
+	DEC HL
+	LD A,(HL)
+	INC HL
+	CP '/'
+	JR Z,NOF_FB_CAT
+	LD (HL),'/'
+	INC HL
+NOF_FB_CAT:
+	POP DE
+	PUSH DE
+	CALL FCB_TO_PATH
+	LD IX,NATIVE_PATH_BUF
 	LD A,ESX_DRIVE_CURRENT
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPEN
 	JR NC,NOF_OK
+NOF_FAIL:
 	POP DE
 	LD A,0FFH			; Not found
+	RET
+
+; Return Carry=1 if FCB at DE has extension OVL or PRL (preserves DE)
+NATIVE_IS_OVL_OR_PRL_FCB:
+	PUSH HL
+	LD HL,9
+	ADD HL,DE
+	LD A,(HL)
+	CP 'O'
+	JR NZ,NIOP_PRL
+	INC HL
+	LD A,(HL)
+	CP 'V'
+	JR NZ,NIOP_NO
+	INC HL
+	LD A,(HL)
+	CP 'L'
+	JR NZ,NIOP_NO
+	POP HL
+	SCF
+	RET
+NIOP_PRL:
+	CP 'P'
+	JR NZ,NIOP_NO
+	INC HL
+	LD A,(HL)
+	CP 'R'
+	JR NZ,NIOP_NO
+	INC HL
+	LD A,(HL)
+	CP 'L'
+	JR NZ,NIOP_NO
+	POP HL
+	SCF
+	RET
+NIOP_NO:
+	POP HL
+	OR A
 	RET
 
 NOF_OK:
@@ -418,11 +526,14 @@ NCF_CLOSED:
 
 NBDOS_MAKE_FILE:
 	PUSH DE
+	LD A,(DE)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD (NEXT_TMP_ESX_DRV),A
 	LD HL,NATIVE_PATH_BUF
 	CALL FCB_TO_PATH
 	PUSH HL
 	POP IX
-	LD A,ESX_DRIVE_CURRENT
+	LD A,(NEXT_TMP_ESX_DRV)
 	LD B,ESX_MODE_WRITE | ESX_MODE_CREAT_TRUNC
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPEN
@@ -452,11 +563,14 @@ NMF_OK:
 
 NBDOS_DELETE_FILE:
 	PUSH DE
+	LD A,(DE)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD (NEXT_TMP_ESX_DRV),A
 	LD HL,NATIVE_PATH_BUF
 	CALL FCB_TO_PATH
 	PUSH HL
 	POP IX
-	LD A,ESX_DRIVE_CURRENT
+	LD A,(NEXT_TMP_ESX_DRV)
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_UNLINK
 	POP DE
@@ -719,11 +833,14 @@ NBDOS_COMPUTE_SIZE:
 	LD (NEXT_CS_FCB),DE
 	CALL NATIVE_FIND_HANDLE
 	JR NC,NCS_OPENED
+	LD A,(DE)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD (NEXT_TMP_ESX_DRV),A
 	LD HL,NATIVE_PATH_BUF
 	CALL FCB_TO_PATH
 	PUSH HL
 	POP IX
-	LD A,ESX_DRIVE_CURRENT
+	LD A,(NEXT_TMP_ESX_DRV)
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPEN
@@ -810,6 +927,11 @@ NCS_ERR:
 
 NBDOS_SEARCH_FIRST:
 	LD (NEXT_SEARCH_FCB),DE
+	LD A,(DE)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD (NEXT_DIR_ESX_DRV),A
+	XOR A
+	LD (NEXT_EMIT_DOTDOT),A
 	LD A,(NEXT_DIR_HANDLE)
 	OR A
 	JR Z,NSF_OPEN
@@ -819,23 +941,73 @@ NBDOS_SEARCH_FIRST:
 	LD (NEXT_DIR_HANDLE),A
 
 NSF_OPEN:
-	; Query current working directory via F_GETCWD ($A8) because real
-	; NextZXOS F_OPENDIR rejects "." with esx_enotdir (17).
-	LD A,ESX_DRIVE_CURRENT
+	; Query CWD via F_GETCWD ($A8) on target drive and update UI path
+	LD A,(NEXT_DIR_ESX_DRV)
 	LD IX,NEXT_ESX_PATH_BUF
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_GETCWD
-	JR NC,NSF_OPEN_DIR
+	JR C,NSF_USE_DOT
+	LD HL,NEXT_ESX_PATH_BUF
+	INC HL
+	LD A,(HL)
+	DEC HL
+	CP ':'
+	JR NZ,NSF_SAVE_PATH
+	INC HL
+	INC HL
+NSF_SAVE_PATH:
+	CALL NATIVE_STORE_FAT_PATH_HL
+	JR NSF_OPEN_DIR
+NSF_USE_DOT:
 	LD IX,NEXT_DOT_PATH
 NSF_OPEN_DIR:
-	LD A,ESX_DRIVE_CURRENT
+	LD A,(NEXT_DIR_ESX_DRV)
 	LD B,0
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPENDIR
 	JP C,NSF_ERR
 	LD (NEXT_DIR_HANDLE),A
+	; Emit synthetic "../" entry when not at root ("/")
+	LD A,(CURRENT_DIR_FAT_PATH + 1)
+	OR A
+	JR Z,NBDOS_SEARCH_NEXT
+	LD A,1
+	LD (NEXT_EMIT_DOTDOT),A
 
 NBDOS_SEARCH_NEXT:
+	LD A,(NEXT_EMIT_DOTDOT)
+	OR A
+	JR Z,NSN_REAL_READ
+	XOR A
+	LD (NEXT_EMIT_DOTDOT),A
+	PUSH HL
+	PUSH BC
+	LD HL,(NATIVE_DMA_ADDR)
+	LD A,(CURRENT_DIR_USER)
+	LD (HL),A
+	INC HL
+	LD (HL),'.'
+	INC HL
+	LD (HL),'.'
+	INC HL
+	LD B,9
+NSN_DD_SP:
+	LD (HL),' '
+	INC HL
+	DJNZ NSN_DD_SP
+	LD (HL),010H			; Byte +12 = directory flag
+	INC HL
+	LD B,19
+NSN_DD_Z:
+	LD (HL),0
+	INC HL
+	DJNZ NSN_DD_Z
+	POP BC
+	POP HL
+	XOR A
+	RET
+
+NSN_REAL_READ:
 	LD A,(NEXT_DIR_HANDLE)
 	OR A
 	JP Z,NSF_ERR
@@ -849,15 +1021,24 @@ NSF_READ_ENTRY:
 	OR A				; A = 0 means end of directory
 	JP Z,NSF_CLOSE_ERR
 
-	; Check attr byte 0: skip directories (0x10) and volume labels (0x08)
+	; Skip volume labels (0x08); keep regular files and directories (0x10)
 	LD A,(NEXT_DIR_ENTRY_BUF)
-	AND 018H
+	AND 008H
 	JR NZ,NSF_READ_ENTRY
 
-	; Skip hidden dot entries ('.' / '..')
+	; Skip "." and ".." (synthesized above when not at root)
 	LD A,(NEXT_DIR_ENTRY_BUF+1)
 	CP '.'
+	JR NZ,NSF_ENTRY_VALID
+	LD A,(NEXT_DIR_ENTRY_BUF+2)
+	OR A
 	JR Z,NSF_READ_ENTRY
+	CP '.'
+	JR NZ,NSF_ENTRY_VALID
+	LD A,(NEXT_DIR_ENTRY_BUF+3)
+	OR A
+	JR Z,NSF_READ_ENTRY
+NSF_ENTRY_VALID:
 
 	PUSH HL
 	PUSH DE
@@ -936,6 +1117,17 @@ NSF_CLR_TAIL:
 	INC HL
 	DJNZ NSF_CLR_TAIL
 
+	; Mark directory entries at DMA+12 = 0x10 and keep visible on filters
+	LD A,(NEXT_DIR_ENTRY_BUF)
+	AND 010H
+	JR Z,NSF_MATCH_FILE
+	LD HL,(NATIVE_DMA_ADDR)
+	LD BC,12
+	ADD HL,BC
+	LD (HL),010H
+	JR NSF_MATCH_OK
+
+NSF_MATCH_FILE:
 	; Match formatted 8.3 entry against wildcard pattern in NEXT_SEARCH_FCB
 	LD HL,(NEXT_SEARCH_FCB)
 	LD A,H
@@ -980,6 +1172,650 @@ NSF_CLOSE_ERR:
 	LD (NEXT_DIR_HANDLE),A
 NSF_ERR:
 	LD A,0FFH
+	RET
+
+;------------------------------------------------------------------------------
+; NATIVE_HANDLE_DIR_INPUT: Process directory / pathed inputs in Open & Save UI
+;
+; Inputs:
+;   INPUT_FILENAME_BUF (may include "<drv>:", "/", "..", "DIR/", "C:/DIR/FILE")
+;
+; Outputs:
+;   Carry=0, Z=1: Plain filename (or pathed file after chdir + buffer rewrite)
+;   Carry=0, Z=0: Directory changed cleanly -> caller refreshes dir listing
+;   Carry=1, A=1: Invalid/unmounted drive -> caller shows Drive Not Available
+;   Carry=1, A=0: Invalid directory path -> caller shows File Not Found
+;------------------------------------------------------------------------------
+NATIVE_HANDLE_DIR_INPUT:
+	LD HL,INPUT_FILENAME_BUF
+	CALL PARSE_DRIVE_USER_PREFIX
+	JR NC,NHDI_USE_CUR_DRV
+	LD A,(PREFIX_DRIVE)
+	OR A
+	JR Z,NHDI_USE_CUR_DRV
+	CALL NATIVE_CHECK_DRIVE_EXISTS
+	JR NC,NHDI_DRV_OK
+	LD A,1				; Invalid drive
+	SCF
+	RET
+NHDI_USE_CUR_DRV:
+	LD A,(CURRENT_DIR_DRIVE)
+	JR NHDI_DRV_SET
+NHDI_DRV_OK:
+NHDI_DRV_SET:
+	LD (NEXT_DIR_TMP_DRV),A
+
+	; Skip leading spaces at HL (after optional drive prefix)
+NHDI_SKIP_SP:
+	LD A,(HL)
+	CP ' '
+	JR NZ,NHDI_COPY_START
+	INC HL
+	JR NHDI_SKIP_SP
+
+NHDI_COPY_START:
+	; Copy path to NEXT_ESX_PATH_BUF, normalizing '\' -> '/', tracking
+	; C bit 0 = has_slash, bit 1 = ends_with_slash, bit 2 = dot/dotdot
+	LD DE,NEXT_ESX_PATH_BUF
+	LD B,0				; Length
+	LD C,0				; Flags
+	PUSH HL
+	LD HL,0
+	LD (NEXT_DIR_LAST_SLASH),HL
+	POP HL
+NHDI_COPY_LP:
+	LD A,(HL)
+	OR A
+	JR Z,NHDI_COPY_DONE
+	CP '\\'
+	JR NZ,NHDI_CHK_SL
+	LD A,'/'
+NHDI_CHK_SL:
+	CP '/'
+	JR NZ,NHDI_STORE_CH
+	SET 0,C				; has_slash = 1
+	LD (NEXT_DIR_LAST_SLASH),DE
+NHDI_STORE_CH:
+	LD (DE),A
+	INC HL
+	INC DE
+	INC B
+	LD A,B
+	CP 63
+	JR C,NHDI_COPY_LP
+NHDI_COPY_DONE:
+	XOR A
+	LD (DE),A
+
+	; Trim trailing spaces
+NHDI_TRIM:
+	LD A,B
+	OR A
+	JP Z,NHDI_PLAIN_FILE
+	DEC DE
+	LD A,(DE)
+	CP ' '
+	JR NZ,NHDI_TRIM_DONE
+	XOR A
+	LD (DE),A
+	DEC B
+	JR NHDI_TRIM
+NHDI_TRIM_DONE:
+	; DE points to last non-space character; check ends_with_slash
+	LD A,(DE)
+	CP '/'
+	JR NZ,NHDI_CHK_DOTS
+	SET 1,C				; ends_with_slash = 1
+
+NHDI_CHK_DOTS:
+	; Check for "." or ".."
+	LD HL,NEXT_ESX_PATH_BUF
+	LD A,(HL)
+	CP '.'
+	JR NZ,NHDI_DECIDE
+	LD A,B
+	CP 1
+	JR Z,NHDI_IS_DOT
+	CP 2
+	JR NZ,NHDI_DECIDE
+	INC HL
+	LD A,(HL)
+	CP '.'
+	JR NZ,NHDI_DECIDE
+NHDI_IS_DOT:
+	SET 2,C				; dot / dotdot navigation
+
+NHDI_DECIDE:
+	LD A,C
+	OR A
+	JR NZ,NHDI_TRY_CHDIR
+	; No slash, not "."/"..": check if name matches a listed subdir
+	LD A,(NEXT_DIR_TMP_DRV)
+	LD HL,CURRENT_DIR_DRIVE
+	CP (HL)
+	JP NZ,NHDI_PLAIN_FILE
+	CALL NATIVE_IS_LISTED_DIR
+	JP NC,NHDI_PLAIN_FILE
+
+NHDI_TRY_CHDIR:
+	; Strip trailing '/' if length > 1
+	BIT 1,C
+	JR Z,NHDI_DO_CHDIR
+	LD A,B
+	CP 2
+	JR C,NHDI_DO_CHDIR
+	LD HL,NEXT_ESX_PATH_BUF
+	CALL NATIVE_STRIP_TRAIL_SLASH
+NHDI_DO_CHDIR:
+	PUSH BC
+	LD A,(NEXT_DIR_TMP_DRV)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_CHDIR
+	POP BC
+	JR C,NHDI_CHDIR_FAIL
+
+	; CHDIR succeeded! Update active drive and refresh CWD path
+	LD A,(NEXT_DIR_TMP_DRV)
+	LD (CURRENT_DIR_DRIVE),A
+	ADD A,'A'-1
+	LD (STR_DIR_DRIVE_CHAR),A
+	LD (STR_SAVE_DRIVE_CHAR),A
+	LD A,(NEXT_DIR_TMP_DRV)
+	CALL NATIVE_SELECT_DRIVE_A
+	LD A,1
+	OR A				; Carry=0, Z=0 (directory switched)
+	RET
+
+NHDI_CHDIR_FAIL:
+	; If ends_with_slash, dot-nav, or no slash -> invalid dir error
+	LD A,C
+	AND 006H			; bits 1 or 2?
+	JR NZ,NHDI_DIR_ERR
+	BIT 0,C				; has_slash?
+	JR Z,NHDI_DIR_ERR
+
+	; Pathed filename (e.g. C:/SE/README.MD or /SAMPLE.TXT or SUB/A.TXT)
+	LD HL,(NEXT_DIR_LAST_SLASH)
+	PUSH HL
+	INC HL
+	LD A,(HL)
+	OR A
+	JR Z,NHDI_POP_ERR
+	; Copy basename (after last '/') to LOAD_LINE_TEMP (max 24 chars)
+	LD DE,LOAD_LINE_TEMP
+	LD B,24
+NHDI_CP_BASE:
+	LD A,(HL)
+	OR A
+	JR Z,NHDI_BASE_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	DJNZ NHDI_CP_BASE
+NHDI_BASE_DONE:
+	XOR A
+	LD (DE),A
+
+	; Truncate NEXT_ESX_PATH_BUF to parent directory
+	POP HL
+	LD DE,NEXT_ESX_PATH_BUF
+	LD A,H
+	CP D
+	JR NZ,NHDI_TRUNC_AT_HL
+	LD A,L
+	CP E
+	JR NZ,NHDI_TRUNC_AT_HL
+	INC HL				; Leading "/" only -> keep "/"
+NHDI_TRUNC_AT_HL:
+	XOR A
+	LD (HL),A
+
+	; Chdir into parent directory on target drive
+	LD A,(NEXT_DIR_TMP_DRV)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_CHDIR
+	JR C,NHDI_DIR_ERR
+
+	; Update active drive & CWD, then rewrite INPUT_FILENAME_BUF to X:FILE
+	LD A,(NEXT_DIR_TMP_DRV)
+	LD (CURRENT_DIR_DRIVE),A
+	ADD A,'A'-1
+	LD (STR_DIR_DRIVE_CHAR),A
+	LD (STR_SAVE_DRIVE_CHAR),A
+	LD A,(NEXT_DIR_TMP_DRV)
+	CALL NATIVE_SELECT_DRIVE_A
+
+	LD DE,INPUT_FILENAME_BUF
+	LD A,(NEXT_DIR_TMP_DRV)
+	ADD A,'A'-1
+	LD (DE),A
+	INC DE
+	LD A,':'
+	LD (DE),A
+	INC DE
+	LD C,2
+	LD HL,LOAD_LINE_TEMP
+NHDI_RW_LP:
+	LD A,(HL)
+	OR A
+	JR Z,NHDI_RW_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	INC C
+	LD A,C
+	CP 20
+	JR C,NHDI_RW_LP
+NHDI_RW_DONE:
+	XOR A
+	LD (DE),A
+	LD A,C
+	LD (INPUT_BUF_LEN),A
+
+NHDI_PLAIN_FILE:
+	XOR A				; Carry=0, Z=1 (proceed to file open)
+	RET
+
+NHDI_POP_ERR:
+	POP HL
+NHDI_DIR_ERR:
+	XOR A				; A=0 (not found / bad path)
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; NATIVE_IS_LISTED_DIR: Return Carry=1 if NEXT_ESX_PATH_BUF matches a listed
+; directory entry (byte +8 == '/') in DIR_NAMES_BUF. Preserves BC.
+;------------------------------------------------------------------------------
+NATIVE_IS_LISTED_DIR:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(DIR_FILE_COUNT)
+	OR A
+	JR Z,NILD_NO
+	LD B,A
+	LD HL,DIR_NAMES_BUF
+NILD_ENTRY_LP:
+	PUSH BC
+	PUSH HL
+	LD DE,8
+	ADD HL,DE
+	LD A,(HL)
+	CP '/'
+	POP HL
+	JR NZ,NILD_NEXT
+	; Compare up to 8 chars of entry (HL) vs NEXT_ESX_PATH_BUF (DE)
+	PUSH HL
+	LD DE,NEXT_ESX_PATH_BUF
+	LD B,8
+NILD_CMP_LP:
+	LD A,(HL)
+	CP ' '
+	JR Z,NILD_ENTRY_END
+	LD C,A
+	LD A,(DE)
+	OR A
+	JR Z,NILD_MISMATCH
+	CALL TO_UPPER
+	CP C
+	JR NZ,NILD_MISMATCH
+	INC HL
+	INC DE
+	DJNZ NILD_CMP_LP
+NILD_ENTRY_END:
+	LD A,(DE)
+	OR A
+	JR NZ,NILD_MISMATCH
+	POP HL
+	POP BC
+	POP HL
+	POP DE
+	POP BC
+	SCF
+	RET
+NILD_MISMATCH:
+	POP HL
+NILD_NEXT:
+	LD DE,13
+	ADD HL,DE
+	POP BC
+	DJNZ NILD_ENTRY_LP
+NILD_NO:
+	POP HL
+	POP DE
+	POP BC
+	OR A
+	RET
+
+;------------------------------------------------------------------------------
+; NATIVE_INIT_DRIVE: Query initial NextZXOS drive & CWD once at startup
+;------------------------------------------------------------------------------
+NATIVE_INIT_DRIVE:
+	LD A,(NEXT_DRV_INITED)
+	OR A
+	RET NZ
+	INC A
+	LD (NEXT_DRV_INITED),A
+	XOR A
+	LD (NEXT_BOOT_CWD),A
+	LD (NEXT_DOC_CWD),A
+	LD (NEXT_DOC_DRV),A
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH IX
+	LD A,ESX_DRIVE_CURRENT
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_GETCWD
+	JR C,NID_FALLBACK_C
+	LD HL,NEXT_ESX_PATH_BUF
+	LD DE,NEXT_BOOT_CWD
+	CALL NATIVE_COPY_ZSTR63
+	LD HL,NEXT_ESX_PATH_BUF
+	INC HL
+	LD A,(HL)
+	CP ':'
+	JR NZ,NID_NO_PREFIX
+	DEC HL
+	LD A,(HL)
+	CALL TO_UPPER
+	CP 'A'
+	JR C,NID_NO_PREFIX
+	CP 'P'+1
+	JR NC,NID_NO_PREFIX
+	SUB 'A'				; 0..15 (e.g. 2 for 'C')
+	LD (CURRENT_DEFAULT_DRIVE),A
+	LD A,1
+	LD (NEXT_HAS_DRV_PREFIX),A
+	INC HL
+	INC HL				; Skip "C:"
+	CALL NATIVE_STORE_FAT_PATH_HL
+	JR NID_DONE
+NID_NO_PREFIX:
+	LD HL,NEXT_ESX_PATH_BUF
+	CALL NATIVE_STORE_FAT_PATH_HL
+NID_FALLBACK_C:
+	LD A,2				; Default 'C' on legacy esxDOS handler
+	LD (CURRENT_DEFAULT_DRIVE),A
+	XOR A
+	LD (NEXT_HAS_DRV_PREFIX),A
+	LD A,(CURRENT_DIR_FAT_PATH)
+	OR A
+	JR NZ,NID_DONE
+	LD HL,NEXT_ROOT_PATH
+	CALL NATIVE_STORE_FAT_PATH_HL
+NID_DONE:
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+	RET
+
+; Copy null-terminated string HL -> DE (max 63 chars + NUL). Clobbers A,B,DE,HL.
+NATIVE_COPY_ZSTR63:
+	LD B,63
+NCZ_LOOP:
+	LD A,(HL)
+	OR A
+	JR Z,NCZ_END
+	LD (DE),A
+	INC HL
+	INC DE
+	DJNZ NCZ_LOOP
+NCZ_END:
+	XOR A
+	LD (DE),A
+	RET
+
+; Store path HL (after optional "X:") into CURRENT_DIR_FAT_PATH (starts w/ '/')
+NATIVE_STORE_FAT_PATH_HL:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD DE,CURRENT_DIR_FAT_PATH
+	LD A,(HL)
+	OR A
+	JR NZ,NSFP_CHK_SL
+	LD A,'/'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	JR NSFP_DONE
+NSFP_CHK_SL:
+	LD B,63
+	CP '/'
+	JR Z,NSFP_LOOP
+	LD A,'/'
+	LD (DE),A
+	INC DE
+	DEC B
+NSFP_LOOP:
+	LD A,(HL)
+	OR A
+	JR Z,NSFP_TERM
+	LD (DE),A
+	INC HL
+	INC DE
+	DJNZ NSFP_LOOP
+NSFP_TERM:
+	XOR A
+	LD (DE),A
+NSFP_DONE:
+	POP HL
+	POP DE
+	POP BC
+	RET
+
+; Refresh CURRENT_DIR_FAT_PATH via F_GETCWD on esxDOS drive A (preserves A)
+NATIVE_REFRESH_CWD_ESX:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH IX
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_GETCWD
+	JR C,NRC_DONE
+	LD HL,NEXT_ESX_PATH_BUF
+	INC HL
+	LD A,(HL)
+	DEC HL
+	CP ':'
+	JR NZ,NRC_STORE
+	INC HL
+	INC HL
+NRC_STORE:
+	CALL NATIVE_STORE_FAT_PATH_HL
+NRC_DONE:
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+; Convert 1-based FCB drive A (0=default, 1..16=A..P) to esxDOS drive byte
+NATIVE_DRIVE_TO_ESX:
+	PUSH BC
+	LD B,A
+	LD A,(NEXT_HAS_DRV_PREFIX)
+	OR A
+	JR NZ,NDTE_REAL_NX
+	LD A,ESX_DRIVE_CURRENT
+	POP BC
+	RET
+NDTE_REAL_NX:
+	LD A,B
+	OR A
+	JR NZ,NDTE_EXPLICIT
+	LD A,(CURRENT_DEFAULT_DRIVE)
+	JR NDTE_ENCODE
+NDTE_EXPLICIT:
+	DEC A				; 1..16 -> 0..15
+NDTE_ENCODE:
+	AND 00FH
+	RLCA
+	RLCA
+	RLCA				; bits 7..3 = drive (0..15)
+	OR 001H				; non-zero drive specifier
+	POP BC
+	RET
+
+; Probe whether 1-based drive A (0=current, 1..16=A..P) is mounted on NextZXOS
+; Output: Carry=0 if mounted, Carry=1 if unmounted. Preserves A, BC, DE, HL.
+NATIVE_CHECK_DRIVE_EXISTS:
+	OR A
+	RET Z
+	CP 17
+	CCF
+	RET C
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH IX
+	PUSH AF
+	LD B,A
+	LD A,(NEXT_HAS_DRV_PREFIX)
+	OR A
+	JR NZ,NCDE_PROBE_NX
+	LD A,B
+	CP 3				; ZEsarUX handler: C: only
+	JR Z,NCDE_OK
+	JR NCDE_BAD
+NCDE_PROBE_NX:
+	LD A,B
+	CALL NATIVE_DRIVE_TO_ESX
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_GETCWD
+	JR C,NCDE_BAD
+NCDE_OK:
+	POP AF
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+	OR A
+	RET
+NCDE_BAD:
+	POP AF
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+	SCF
+	RET
+
+; Select 1-based drive A (1..16) in NextZXOS & refresh CWD. Preserves A.
+NATIVE_SELECT_DRIVE_A:
+	PUSH AF
+	PUSH DE
+	DEC A
+	LD E,A
+	CALL NBDOS_SELECT_DISK
+	POP DE
+	POP AF
+	RET
+
+; Save active document drive & CWD after successful file load/save
+NATIVE_SAVE_DOC_CWD:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(WORK_FCB)
+	OR A
+	JR NZ,NSDC_HAVE_DRV
+	LD A,(CURRENT_DIR_DRIVE)
+NSDC_HAVE_DRV:
+	LD (NEXT_DOC_DRV),A
+	LD (CURRENT_DIR_DRIVE),A
+	ADD A,'A'-1
+	LD (STR_DIR_DRIVE_CHAR),A
+	LD (STR_SAVE_DRIVE_CHAR),A
+	LD A,(NEXT_DOC_DRV)
+	CALL NATIVE_DRIVE_TO_ESX
+	CALL NATIVE_REFRESH_CWD_ESX
+	LD HL,CURRENT_DIR_FAT_PATH
+	LD DE,NEXT_DOC_CWD
+	CALL NATIVE_COPY_ZSTR63
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+; Restore active document drive & CWD on dialog cancel or direct Ctrl+S save
+NATIVE_RESTORE_DOC_CWD:
+	LD A,(HAS_FILE_ARG)
+	OR A
+	RET Z
+	LD A,(NEXT_DOC_DRV)
+	OR A
+	RET Z
+	LD A,(NEXT_DOC_CWD)
+	OR A
+	RET Z
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH IX
+	LD A,(NEXT_DOC_DRV)
+	LD (CURRENT_DIR_DRIVE),A
+	ADD A,'A'-1
+	LD (STR_DIR_DRIVE_CHAR),A
+	LD (STR_SAVE_DRIVE_CHAR),A
+	LD HL,NEXT_DOC_CWD
+	LD DE,NEXT_ESX_PATH_BUF
+	CALL NATIVE_COPY_ZSTR63
+	LD HL,NEXT_ESX_PATH_BUF
+	CALL NATIVE_STRIP_TRAIL_SLASH
+	LD A,(NEXT_DOC_DRV)
+	CALL NATIVE_DRIVE_TO_ESX
+	LD IX,NEXT_ESX_PATH_BUF
+	CALL NEXT_ESX_CALL
+	DEFB ESX_SYS_F_CHDIR
+	LD A,(NEXT_DOC_DRV)
+	CALL NATIVE_SELECT_DRIVE_A
+	POP IX
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+; Strip trailing '/' from null-terminated path at HL if length > 1
+NATIVE_STRIP_TRAIL_SLASH:
+	PUSH HL
+	LD B,0
+NSTS_FIND:
+	LD A,(HL)
+	OR A
+	JR Z,NSTS_CHK
+	INC HL
+	INC B
+	JR NSTS_FIND
+NSTS_CHK:
+	LD A,B
+	CP 2
+	JR C,NSTS_DONE
+	DEC HL
+	LD A,(HL)
+	CP '/'
+	JR NZ,NSTS_DONE
+	XOR A
+	LD (HL),A
+NSTS_DONE:
+	POP HL
 	RET
 
 ; End of HAL_NEXT_STORAGE.ASM
