@@ -248,7 +248,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
 	se-next-native test-next demo-next plugins plugins-linux git-com \
-	crc32-com \
+	next-wifi crc32-com \
 	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	check-security check-repo-security \
@@ -668,6 +668,26 @@ GIT.COM: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc \
 	@python3 tools/git_cpm/gen_git_version.py
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
+
+next-wifi: NEXTWIFI.COM CPNETW.COM GITNEXT.COM
+
+NEXTWIFI.COM: tools/next_wifi/nextwifi.asm tools/next_wifi/next_uart.inc \
+              tools/cpnet_crypto/cpnet_crypto.inc
+	@echo "==> Assembling NEXTWIFI.COM (NextCPM WiFi CP/NET-SEC tunnel)..."
+	$(Z80ASM) -DTARGET_NEXT_CPM -b -o=NEXTWIFI.COM \
+		tools/next_wifi/nextwifi.asm
+
+CPNETW.COM: tools/next_wifi/cpnetw.asm tools/next_wifi/next_uart.inc \
+            tools/cpnet_crypto/cpnet_crypto.inc
+	@echo "==> Assembling CPNETW.COM (NextCPM WiFi file client)..."
+	$(Z80ASM) -DTARGET_NEXT_CPM -DCRYPTO_NO_X25519 -b -o=CPNETW.COM \
+		tools/next_wifi/cpnetw.asm
+
+GITNEXT.COM: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc \
+             tools/git_cpm/gen_git_version.py
+	@python3 tools/git_cpm/gen_git_version.py
+	@echo "==> Assembling GITNEXT.COM (NextCPM WiFi CP/NET-GIT client)..."
+	$(Z80ASM) -DTARGET_NEXT_CPM -b -o=GITNEXT.COM tools/git_cpm/git.asm
 
 crc32-com: CRC32.COM
 
@@ -1212,6 +1232,7 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM CRC32.COM \
+		NEXTWIFI.COM CPNETW.COM GITNEXT.COM \
 		GREP.COM GREP.map GREP_BSS.bin \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
@@ -1229,7 +1250,7 @@ clean:
 		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
 		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.ir) \
 		$(CZ_FLT_OBJS:.OBJ=.s0) $(CZ_FLT_OBJS:.OBJ=.asm) \
-		tools/git_cpm/*.o tools/crc32_cpm/*.o \
+		tools/git_cpm/*.o tools/crc32_cpm/*.o tools/next_wifi/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \

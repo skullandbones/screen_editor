@@ -57,10 +57,10 @@ META_RE = re.compile(
 )
 
 EXPECTED_CPM_PLUGINS = (
-    "ASMCONV", "BEAUTIFY", "BIGPLUG", "CPNET", "DIFF", "FATFS", "FILEMGR",
-    "GIT", "HALFPLUG", "HELP", "HELPNEXT", "HIBERN", "MARKDOWN", "MIDPLUG",
-    "NEXTFS", "PLUGIN", "ROT13", "RUNCOM", "SECZ80", "TERM", "WORDCNT",
-    "Z80ASM", "Z80DBG",
+    "ASMCONV", "BEAUTIFY", "BIGPLUG", "CPNET", "CPNETW", "DIFF", "FATFS",
+    "FILEMGR", "GIT", "HALFPLUG", "HELP", "HELPNEXT", "HIBERN", "MARKDOWN",
+    "MIDPLUG", "NEXTFS", "PLUGIN", "ROT13", "RUNCOM", "SECZ80", "TERM",
+    "WORDCNT", "Z80ASM", "Z80DBG",
 )
 
 EXPECTED_LINUX_PLUGINS = (
@@ -74,6 +74,11 @@ PLUGIN_SOURCES = {
         "BEAUTIFY": ("plugins/beautify.asm",),
         "BIGPLUG": ("plugins/bigplug.asm",),
         "CPNET": ("plugins/cpnet.asm",),
+        "CPNETW": (
+            "plugins/cpnetw.asm",
+            "tools/next_wifi/next_uart.inc",
+            "tools/cpnet_crypto/cpnet_crypto.inc",
+        ),
         "DIFF": ("plugins/diff.asm",),
         "FATFS": (
             "plugins/fat/fat_plugin.c",

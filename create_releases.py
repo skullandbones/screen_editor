@@ -44,12 +44,13 @@ import subprocess
 import sys
 
 # CP/M plugins restricted to ZX Spectrum Next (excluded from RomWBW CPM-80)
-NEXT_ONLY_PLUGINS = {"HELPNEXT.OVL", "NEXTFS.PRL"}
+NEXT_ONLY_PLUGINS = {"HELPNEXT.OVL", "NEXTFS.PRL", "CPNETW.PRL"}
 
 # CP/M plugins compatible with ZX Spectrum Next NextCPM (4K/8K Slot 3 <= 8 KB)
 NEXT_CPM_PLUGINS = [
     "HELPNEXT.OVL",
     "NEXTFS.PRL",
+    "CPNETW.PRL",
     "PLUGIN.PRL",
     "ASMCONV.PRL",
     "BEAUTIFY.PRL",
@@ -448,6 +449,10 @@ def populate_cpm_next(
         bins.append("SE_NEXT.COM")
     else:
         warnings.append("Missing required binary: SE_NEXT.COM")
+    for wbin in ("NEXTWIFI.COM", "CPNETW.COM", "GITNEXT.COM"):
+        if copy_file(os.path.join(repo_root, wbin),
+                     os.path.join(ncpm_root, wbin)):
+            bins.append(wbin)
     plugins_dir = os.path.join(repo_root, "plugins")
     for pname in NEXT_CPM_PLUGINS:
         copy_file(os.path.join(plugins_dir, pname),

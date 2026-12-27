@@ -1,0 +1,1581 @@
+;==============================================================================
+; CPNETW.ASM - Encrypted CP/NET 1.2 WiFi Plugin for SE_NEXT.COM (8KB Slot 3)
+; Digital Research CP/M 3 Page-Relocatable (.PRL) Format
+;
+; End-to-end encrypted CP/NET 1.2 virtual disk browser over ZX Spectrum Next
+; ESP-01 WiFi UART ($133B/$143B/$153B) using CP/NET-SEC v2.0 (ChaCha20 +
+; HMAC-SHA256, FNC_SEC_BDOS = 0x30) and NEXTWIFI.COM's volatile "GIT2" cache.
+; Volume namespace: "CPNET:<FNAME>" (auto-routes Ctrl+S to Action 3).
+;==============================================================================
+
+	ORG	0100H
+
+;------------------------------------------------------------------------------
+; Plugin ABI Jump Table (+0..+9)
+;------------------------------------------------------------------------------
+ENTRY:
+	JP	DO_CPNETW_EXEC		; +0: Action 0 (Encrypted WiFi Browser)
+	JP	DO_CPNETW_ABOUT		; +3: Action 1 (About Modal)
+	JP	DO_CPNETW_CONFIG	; +6: Action 2 (Session / Config Modal)
+	JP	DO_CPNETW_DIRECT_SAVE	; +9: Action 3 (Direct Ctrl+S Save)
+
+;------------------------------------------------------------------------------
+; Constants
+;------------------------------------------------------------------------------
+DIR_TAG_MARKER	EQU	0FFH
+MAX_DIR_FILES	EQU	12
+DIR_ENTRY_SZ	EQU	12		; 11B FCB name + 1B RC / 0FFH(<DIR>)
+VIS_ROWS	EQU	8
+BROWSER_LINES	EQU	16
+
+;------------------------------------------------------------------------------
+; Persistent In-Image Configuration Defaults
+;------------------------------------------------------------------------------
+CFG_SERVER_ID:	DB	00H
+CFG_CLIENT_ID:	DB	0FFH
+CFG_TIMEOUT_S:	DB	4
+
+;------------------------------------------------------------------------------
+; Action 0 (+0): Encrypted WiFi Virtual Disk Browser
+;------------------------------------------------------------------------------
+DO_CPNETW_EXEC:
+	CALL	INIT_HOST_API
+	JP	C,EXEC_ABI_ERR
+	CALL	NEXT_UART_SELECT_ESP
+	CALL	NW_LOAD_SESSION
+	JR	NC,EXEC_SES_OK
+	LD	DE,STR_ERR_NOSES
+	CALL	SHOW_MSG_MODAL
+	XOR	A
+	OR	A
+	RET
+
+EXEC_SES_OK:
+	CALL	NEXT_UART_DRAIN_RX
+	CALL	CPNETW_DO_LOGIN
+	JR	NC,EXEC_LOGGED_IN
+	LD	DE,STR_ERR_CONN
+	CALL	SHOW_MSG_MODAL
+	XOR	A
+	OR	A
+	RET
+
+EXEC_LOGGED_IN:
+	XOR	A
+	LD	(SEL_IDX),A
+	LD	(SCROLL_TOP),A
+	LD	(DOC_CHANGED),A
+	CALL	CPNETW_PROBE_EXT
+	CALL	CPNETW_REFRESH_DIR
+
+BROWSER_LOOP:
+	CALL	RENDER_BROWSER
+BROWSER_KEY_LOOP:
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JP	Z,BL_HANDLE_ESC
+	CP	0BH			; Ctrl+K: Help modal
+	JP	Z,DO_CPNETW_HELP
+	CP	0DH			; Enter: Open file or enter <DIR>
+	JP	Z,DO_OPEN_SEL
+	CP	08H			; BS / DEL: parent '..'
+	JR	Z,BL_PARENT
+	CP	7FH
+	JR	Z,BL_PARENT
+	CALL	TO_UP
+	CP	'S'
+	JP	Z,DO_SAVE_ACTIVE
+	CP	'D'
+	JP	Z,DO_DELETE_SEL
+	CP	'L'
+	JR	Z,BL_REFRESH
+	CP	'K'
+	JR	Z,BL_UP
+	CP	'J'
+	JR	Z,BL_DOWN
+	JR	BROWSER_KEY_LOOP
+
+BL_REFRESH:
+	CALL	CPNETW_REFRESH_DIR
+	JR	BROWSER_LOOP
+
+BL_PARENT:
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,BROWSER_KEY_LOOP
+	LD	HL,STR_DOTDOT
+	CALL	CPNETW_DO_CHDIR
+	CALL	CPNETW_REFRESH_DIR
+	JR	BROWSER_LOOP
+
+BL_UP:
+	LD	A,(SEL_IDX)
+	OR	A
+	JR	Z,BROWSER_KEY_LOOP
+	DEC	A
+	LD	(SEL_IDX),A
+	LD	B,A
+	LD	A,(SCROLL_TOP)
+	CP	B
+	JR	C,BROWSER_LOOP
+	LD	A,B
+	LD	(SCROLL_TOP),A
+	JR	BROWSER_LOOP
+
+BL_DOWN:
+	LD	A,(DIR_COUNT)
+	OR	A
+	JR	Z,BROWSER_KEY_LOOP
+	DEC	A
+	LD	B,A
+	LD	A,(SEL_IDX)
+	CP	B
+	JR	NC,BROWSER_KEY_LOOP
+	INC	A
+	LD	(SEL_IDX),A
+	LD	B,A
+	LD	A,(SCROLL_TOP)
+	ADD	A,VIS_ROWS - 1
+	CP	B
+	JP	NC,BROWSER_LOOP
+	LD	A,(SCROLL_TOP)
+	INC	A
+	LD	(SCROLL_TOP),A
+	JP	BROWSER_LOOP
+
+BL_HANDLE_ESC:
+	CALL	HOST_CHECK_KEY
+	JR	Z,BL_EXIT
+	CALL	HOST_GET_KEY
+	CP	'['
+	JR	NZ,BL_EXIT
+	CALL	HOST_GET_KEY
+	CP	'A'
+	JR	Z,BL_UP
+	CP	'B'
+	JR	Z,BL_DOWN
+	JP	BROWSER_KEY_LOOP
+
+BL_EXIT:
+	CALL	NW_SAVE_SESSION
+	CALL	HOST_SHOW_CURSOR
+	LD	A,(DOC_CHANGED)
+	OR	A
+	RET
+
+EXEC_ABI_ERR:
+	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; Action 1 (+3): About Modal
+;------------------------------------------------------------------------------
+DO_CPNETW_ABOUT:
+	CALL	INIT_HOST_API
+	JP	C,EXEC_ABI_ERR
+	LD	DE,STR_ABT_TITLE
+	LD	HL,TBL_ABOUT
+	LD	C,3
+	JP	SHOW_TBL_MODAL
+
+;------------------------------------------------------------------------------
+; Action 2 (+6): Session & Timeout Config Modal
+;------------------------------------------------------------------------------
+DO_CPNETW_CONFIG:
+	CALL	INIT_HOST_API
+	JP	C,EXEC_ABI_ERR
+CFG_LOOP:
+	LD	DE,STR_CFG_TITLE
+	CALL	MODAL_HDR_3
+	LD	DE,STR_CFG_NONE
+	CALL	NW_LOAD_SESSION
+	JR	C,CFG_DR_FP
+	LD	DE,FMT_BUF
+	CALL	SEC_FMT_HOST_FP
+	LD	DE,FMT_BUF
+CFG_DR_FP:
+	LD	B,3
+	CALL	DRAW_MODAL_CTR
+	LD	A,(CFG_TIMEOUT_S)
+	ADD	A,'0'
+	LD	(STR_CFG_T_DIG),A
+	LD	B,4
+	LD	DE,STR_CFG_TMO
+	CALL	DRAW_MODAL_CTR
+	LD	B,5
+	LD	DE,STR_CFG_KEYS
+	CALL	MODAL_FOOT_B
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,CFG_DONE
+	CALL	TO_UP
+	CP	'T'
+	JR	NZ,CFG_LOOP
+	LD	A,(CFG_TIMEOUT_S)
+	INC	A
+	CP	10
+	JR	C,CFG_ST
+	LD	A,1
+CFG_ST:
+	LD	(CFG_TIMEOUT_S),A
+	JR	CFG_LOOP
+CFG_DONE:
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; Action 3 (+9): Direct Ctrl+S Save-Back to Encrypted WiFi CP/NET Host
+;------------------------------------------------------------------------------
+DO_CPNETW_DIRECT_SAVE:
+	CALL	INIT_HOST_API
+	JP	C,EXEC_ABI_ERR
+	CALL	NEXT_UART_SELECT_ESP
+	CALL	NW_LOAD_SESSION
+	JR	C,DS_ERR
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)		; FAR_BDOS_DMA filename
+	LD	DE,WORK_FCB
+	CALL	PARSE_83_TO_FCB
+	JR	C,DS_ERR
+	CALL	NEXT_UART_DRAIN_RX
+	CALL	CPNETW_SAVE_WORK_FCB
+	JR	C,DS_ERR
+	CALL	NW_SAVE_SESSION
+	XOR	A
+	OR	A
+	RET
+DS_ERR:
+	CALL	NW_SAVE_SESSION
+	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; Help Modal ([^K])
+;------------------------------------------------------------------------------
+DO_CPNETW_HELP:
+	LD	DE,STR_HLP_TITLE
+	LD	HL,TBL_HELP
+	LD	C,4
+	CALL	SHOW_TBL_MODAL
+	JP	BROWSER_LOOP
+
+; SHOW_TBL_MODAL: DE = title, HL = DW string table, C = line count
+SHOW_TBL_MODAL:
+	PUSH	BC
+	PUSH	HL
+	CALL	MODAL_HDR_3
+	POP	HL
+	POP	BC
+	LD	B,3
+STM_LP:
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	BC
+	PUSH	HL
+	CALL	DRAW_MODAL_CTR
+	POP	HL
+	POP	BC
+	INC	B
+	DEC	C
+	JR	NZ,STM_LP
+	JP	MODAL_WAIT_KEY_B
+
+;------------------------------------------------------------------------------
+; Open Selected File or Enter <DIR>
+;------------------------------------------------------------------------------
+DO_OPEN_SEL:
+	LD	A,(DIR_COUNT)
+	OR	A
+	JP	Z,BROWSER_LOOP
+	CALL	IS_SEL_DIR
+	JR	NZ,DOS_FILE
+	LD	A,(SEL_IDX)
+	CALL	GET_DIR_ENTRY_PTR
+	LD	DE,INPUT_BUF
+	CALL	FMT_ENTRY11_TO_Z
+	LD	HL,INPUT_BUF
+	CALL	CPNETW_DO_CHDIR
+	CALL	CPNETW_REFRESH_DIR
+	JP	BROWSER_LOOP
+
+DOS_FILE:
+	CALL	BUILD_SEL_FCB
+	LD	A,FNC_OPEN
+	CALL	CPNETW_FCB_RPC_UPD
+	JR	NC,DOS_OPEN_OK
+	LD	DE,STR_ERR_OPEN
+	CALL	SHOW_MSG_MODAL
+	JP	BROWSER_LOOP
+
+DOS_OPEN_OK:
+	CALL	HOST_CLEAR_DOC
+	LD	A,1
+	LD	(DOC_CHANGED),A
+	LD	HL,0
+	LD	(CUR_LINE_NUM),HL
+	LD	(CUR_LINE_LEN),HL
+
+DOS_REC_LP:
+	LD	A,FNC_READSEQ
+	CALL	CPNETW_FCB_RPC_UPD
+	JR	C,DOS_READ_DONE
+	; HL points at 128B data record immediately after returned 36B FCB
+	LD	B,128
+DOS_BYTE_LP:
+	LD	A,(HL)
+	INC	HL
+	CP	1AH
+	JR	Z,DOS_READ_DONE
+	CP	0DH
+	JR	Z,DOS_NEXT_B
+	CP	0AH
+	JR	Z,DOS_COMMIT_NL
+	PUSH	HL
+	PUSH	BC
+	LD	C,A
+	LD	HL,(CUR_LINE_LEN)
+	LD	A,H
+	CP	02H			; 511B line cap
+	JR	NC,DOS_SKIP
+	LD	DE,(HOST_LINE_PTR)
+	ADD	HL,DE
+	LD	(HL),C
+	LD	HL,(CUR_LINE_LEN)
+	INC	HL
+	LD	(CUR_LINE_LEN),HL
+DOS_SKIP:
+	POP	BC
+	POP	HL
+	JR	DOS_NEXT_B
+
+DOS_COMMIT_NL:
+	PUSH	HL
+	PUSH	BC
+	CALL	COMMIT_ACCUM_LINE
+	POP	BC
+	POP	HL
+	JR	C,DOS_OOM
+DOS_NEXT_B:
+	DJNZ	DOS_BYTE_LP
+	JR	DOS_REC_LP
+
+DOS_READ_DONE:
+	LD	HL,(CUR_LINE_LEN)
+	LD	A,H
+	OR	L
+	JR	Z,DOS_FINISH
+	CALL	COMMIT_ACCUM_LINE
+	JR	DOS_FINISH
+
+DOS_OOM:
+	LD	DE,STR_ERR_OOM
+	CALL	SHOW_MSG_MODAL
+
+DOS_FINISH:
+	LD	A,FNC_CLOSE
+	CALL	CPNETW_FCB_RPC
+	LD	HL,(CUR_LINE_NUM)
+	LD	A,H
+	OR	L
+	JR	NZ,DOS_STAMP
+	CALL	COMMIT_ACCUM_LINE
+DOS_STAMP:
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+94)
+	LD	D,(IX+95)
+	LD	HL,STR_CPNET_TAG
+	LD	BC,6
+	LDIR
+	LD	HL,WORK_FCB + 1
+	CALL	FMT_ENTRY11_TO_Z
+	JP	BL_EXIT
+
+COMMIT_ACCUM_LINE:
+	LD	HL,(CUR_LINE_NUM)
+	LD	DE,(HOST_LINE_PTR)
+	LD	BC,(CUR_LINE_LEN)
+	CALL	HOST_COMMIT_LINE
+	RET	C
+	LD	HL,(CUR_LINE_NUM)
+	INC	HL
+	LD	(CUR_LINE_NUM),HL
+	LD	HL,0
+	LD	(CUR_LINE_LEN),HL
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; Save Active Document ([S]) & Delete Selected ([D])
+;------------------------------------------------------------------------------
+DO_SAVE_ACTIVE:
+	LD	DE,STR_PRM_SAVE
+	CALL	PROMPT_FILENAME
+	JP	C,BROWSER_LOOP
+	LD	HL,INPUT_BUF
+	LD	DE,WORK_FCB
+	CALL	PARSE_83_TO_FCB
+	JR	NC,DSA_OK
+	LD	DE,STR_ERR_NAME
+	CALL	SHOW_MSG_MODAL
+	JP	BROWSER_LOOP
+DSA_OK:
+	CALL	CPNETW_SAVE_WORK_FCB
+	JR	C,DSA_ERR
+	LD	DE,STR_OK_SAVED
+	CALL	SHOW_MSG_MODAL
+	CALL	CPNETW_REFRESH_DIR
+	JP	BROWSER_LOOP
+DSA_ERR:
+	LD	DE,STR_ERR_SAVE
+	CALL	SHOW_MSG_MODAL
+	JP	BROWSER_LOOP
+
+DO_DELETE_SEL:
+	LD	A,(DIR_COUNT)
+	OR	A
+	JP	Z,BROWSER_LOOP
+	CALL	IS_SEL_DIR
+	JP	Z,BROWSER_LOOP
+	LD	DE,STR_CONF_DEL
+	CALL	SHOW_CONFIRM_MODAL
+	JP	C,BROWSER_LOOP
+	CALL	BUILD_SEL_FCB
+	LD	A,FNC_DELETE
+	CALL	CPNETW_FCB_RPC
+	CALL	CPNETW_REFRESH_DIR
+	JP	BROWSER_LOOP
+
+CPNETW_SAVE_WORK_FCB:
+	LD	A,FNC_DELETE
+	CALL	CPNETW_FCB_RPC
+	LD	A,FNC_MAKE
+	CALL	CPNETW_FCB_RPC_UPD
+	RET	C
+	XOR	A
+	LD	(REC_POS),A
+	LD	HL,0
+	LD	(CUR_LINE_NUM),HL
+	LD	HL,(HOST_TOTAL_PTR)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(SAVE_TOTAL),DE
+CSW_LP:
+	LD	HL,(CUR_LINE_NUM)
+	LD	DE,(SAVE_TOTAL)
+	OR	A
+	SBC	HL,DE
+	JR	NC,CSW_DONE
+	LD	HL,(CUR_LINE_NUM)
+	LD	DE,(HOST_LINE_PTR)
+	CALL	HOST_CHECKOUT_LINE
+	JR	C,CSW_DONE
+	LD	HL,(HOST_LINE_PTR)
+CSW_CH:
+	LD	A,B
+	OR	C
+	JR	Z,CSW_CRLF
+	LD	A,(HL)
+	INC	HL
+	PUSH	HL
+	PUSH	BC
+	CALL	SAVE_PUT_BYTE
+	POP	BC
+	POP	HL
+	RET	C
+	DEC	BC
+	JR	CSW_CH
+CSW_CRLF:
+	LD	A,0DH
+	CALL	SAVE_PUT_BYTE
+	RET	C
+	LD	A,0AH
+	CALL	SAVE_PUT_BYTE
+	RET	C
+	LD	HL,(CUR_LINE_NUM)
+	INC	HL
+	LD	(CUR_LINE_NUM),HL
+	JR	CSW_LP
+CSW_DONE:
+	LD	A,(REC_POS)
+	OR	A
+	JR	Z,CSW_CLOSE
+CSW_PAD:
+	LD	A,1AH
+	CALL	SAVE_PUT_BYTE
+	RET	C
+	LD	A,(REC_POS)
+	OR	A
+	JR	NZ,CSW_PAD
+CSW_CLOSE:
+	LD	A,FNC_CLOSE
+	CALL	CPNETW_FCB_RPC
+	OR	A
+	RET
+
+SAVE_PUT_BYTE:
+	LD	C,A
+	LD	A,(REC_POS)
+	LD	E,A
+	LD	D,0
+	LD	HL,REC_BUF
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	CP	128
+	JR	C,SPB_ST
+	XOR	A
+	LD	(REC_POS),A
+	; Zero-copy: REC_BUF is already at BDOS_REQ_BUF + 37!
+	CALL	BUILD_USER_FCB
+	LD	B,165
+	LD	A,FNC_WRITESEQ
+	JR	CFRU_SEND
+SPB_ST:
+	LD	(REC_POS),A
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; Encrypted CP/NET 1.2 BDOS RPC Helpers (Zero-Copy via NW_SEC_BDOS_INPLACE)
+;------------------------------------------------------------------------------
+BUILD_USER_FCB:
+	XOR	A
+	LD	(BDOS_REQ_BUF),A
+	LD	HL,WORK_FCB
+	LD	DE,BDOS_REQ_BUF + 1
+	LD	BC,36
+	LDIR
+	RET
+
+; CPNETW_FCB_RPC: Send [user=0, WORK_FCB(36)] for BDOS FNC in A
+CPNETW_FCB_RPC:
+	PUSH	AF
+	CALL	BUILD_USER_FCB
+	POP	AF
+	LD	B,37
+	JP	NW_SEC_BDOS_INPLACE
+
+; CPNETW_FCB_RPC_UPD: Send [user=0, WORK_FCB(36)], verify err==0, copy FCB back
+; Output: CY=0 -> HL points immediately past 36B FCB (e.g. 128B READSEQ data)
+CPNETW_FCB_RPC_UPD:
+	PUSH	AF
+	CALL	BUILD_USER_FCB
+	POP	AF
+	LD	B,37
+CFRU_SEND:
+	CALL	NW_SEC_BDOS_INPLACE
+	RET	C
+	LD	A,(HL)
+	OR	A
+	JR	NZ,CFRU_ERR
+	INC	HL
+	LD	DE,WORK_FCB
+	LD	BC,36
+	LDIR
+	OR	A
+	RET
+CFRU_ERR:
+	SCF
+	RET
+
+CPNETW_DO_LOGIN:
+	LD	HL,STR_PASSWORD
+	LD	DE,BDOS_REQ_BUF
+	LD	BC,8
+	LDIR
+	LD	B,8
+	LD	A,FNC_LOGIN
+	CALL	NW_SEC_BDOS_INPLACE
+	RET	C
+	LD	A,(HL)
+	OR	A
+	JR	NZ,CFRU_ERR
+	LD	A,FNC_SELDSK
+	JR	RPC_1B_ZERO
+
+RPC_1B_ZERO:
+	XOR	A
+	LD	(BDOS_REQ_BUF),A
+	LD	B,1
+	JP	NW_SEC_BDOS_INPLACE
+
+CPNETW_PROBE_EXT:
+	XOR	A
+	LD	(HAS_SUBDIR_EXT),A
+	LD	A,FNC_EXT_PROBE
+	CALL	RPC_1B_ZERO
+	RET	C
+	LD	A,(HL)
+	OR	A
+	RET	NZ
+	LD	A,1
+	LD	(HAS_SUBDIR_EXT),A
+	RET
+
+CPNETW_DO_CHDIR:
+	LD	DE,BDOS_REQ_BUF
+	LD	B,0
+CDC_CP:
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	INC	B
+	OR	A
+	JR	NZ,CDC_CP
+	LD	A,FNC_EXT_CHDIR
+	JP	NW_SEC_BDOS_INPLACE
+
+CPNETW_REFRESH_DIR:
+	XOR	A
+	LD	(DIR_COUNT),A
+	LD	(SEL_IDX),A
+	LD	(SCROLL_TOP),A
+	LD	HL,CUR_DIR_PATH
+	LD	(HL),'/'
+	INC	HL
+	LD	(HL),0
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,CRD_FILES
+	LD	A,FNC_EXT_GETCWD
+	CALL	RPC_1B_ZERO
+	JR	C,CRD_SUBS
+	LD	A,(HL)
+	OR	A
+	JR	NZ,CRD_SUBS
+	INC	HL
+	LD	DE,CUR_DIR_PATH
+	LD	B,15
+CGC_CP:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,CGC_DN
+	INC	HL
+	INC	DE
+	DJNZ	CGC_CP
+	XOR	A
+	LD	(DE),A
+CGC_DN:
+	LD	A,(CUR_DIR_PATH + 1)
+	OR	A
+	JR	Z,CRD_SUBS
+	LD	HL,STR_DOTDOT_11
+	LD	A,DIR_TAG_MARKER
+	CALL	ADD_DIR_ENTRY
+CRD_SUBS:
+	LD	A,FNC_EXT_LISTDIR
+	CALL	RPC_1B_ZERO
+	JR	C,CRD_FILES
+	LD	A,(HL)
+	OR	A
+	JR	NZ,CRD_FILES
+	INC	HL
+	LD	B,(HL)
+	LD	A,B
+	OR	A
+	JR	Z,CRD_FILES
+	INC	HL
+CRD_SL:
+	PUSH	BC
+	PUSH	HL
+	LD	A,DIR_TAG_MARKER
+	CALL	ADD_DIR_ENTRY
+	POP	HL
+	LD	DE,11
+	ADD	HL,DE
+	POP	BC
+	JR	C,CRD_FILES
+	DJNZ	CRD_SL
+
+CRD_FILES:
+	LD	HL,WORK_FCB
+	CALL	ZERO_FCB
+	LD	HL,WORK_FCB + 1
+	LD	B,11
+CRD_Q:
+	LD	(HL),'?'
+	INC	HL
+	DJNZ	CRD_Q
+	LD	A,FNC_SFIRST
+	CALL	CPNETW_FCB_RPC
+	RET	C
+CRD_FL:
+	LD	A,(HL)
+	CP	0FFH
+	RET	Z
+	PUSH	HL
+	LD	DE,16
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	HL
+	INC	HL
+	INC	HL
+	CALL	ADD_DIR_ENTRY
+	RET	C
+	LD	A,FNC_SNEXT
+	CALL	RPC_1B_ZERO
+	RET	C
+	JR	CRD_FL
+
+ADD_DIR_ENTRY:
+	LD	C,A
+	LD	A,(DIR_COUNT)
+	CP	MAX_DIR_FILES
+	JR	C,ADE_OK
+	SCF
+	RET
+ADE_OK:
+	PUSH	HL
+	PUSH	BC
+	CALL	GET_DIR_ENTRY_PTR
+	EX	DE,HL
+	POP	BC
+	POP	HL
+	PUSH	BC
+	LD	BC,11
+	LDIR
+	POP	BC
+	LD	A,C
+	LD	(DE),A
+	LD	HL,DIR_COUNT
+	INC	(HL)
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; Directory & FCB Helpers
+;------------------------------------------------------------------------------
+GET_DIR_ENTRY_PTR:
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	D,H
+	LD	E,L
+	ADD	HL,HL
+	ADD	HL,DE
+	LD	DE,DIR_ENTRIES
+	ADD	HL,DE
+	RET
+
+IS_SEL_DIR:
+	LD	A,(SEL_IDX)
+	CALL	GET_DIR_ENTRY_PTR
+	LD	BC,11
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	DIR_TAG_MARKER
+	RET
+
+BUILD_SEL_FCB:
+	LD	HL,WORK_FCB
+	CALL	ZERO_FCB
+	LD	A,(SEL_IDX)
+	CALL	GET_DIR_ENTRY_PTR
+	LD	DE,WORK_FCB + 1
+	LD	BC,11
+	LDIR
+	RET
+
+ZERO_FCB:
+	PUSH	HL
+	LD	B,36
+	XOR	A
+ZF_0:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ZF_0
+	POP	HL
+	PUSH	HL
+	INC	HL
+	LD	B,11
+ZF_SP:
+	LD	(HL),' '
+	INC	HL
+	DJNZ	ZF_SP
+	POP	HL
+	RET
+
+FMT_ENTRY11_TO_Z:
+	LD	B,8
+FEZ_N:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,FEZ_NN
+	LD	(DE),A
+	INC	DE
+FEZ_NN:
+	DJNZ	FEZ_N
+	LD	A,(HL)
+	CP	' '
+	JR	Z,FEZ_T
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+FEZ_E:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,FEZ_EN
+	LD	(DE),A
+	INC	DE
+FEZ_EN:
+	DJNZ	FEZ_E
+FEZ_T:
+	XOR	A
+	LD	(DE),A
+	RET
+
+PARSE_83_TO_FCB:
+	PUSH	DE
+	EX	DE,HL
+	CALL	ZERO_FCB
+	EX	DE,HL
+	POP	DE
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_BAD
+	PUSH	DE
+	INC	DE
+	LD	B,8
+	LD	C,0
+P83_N:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_OK
+	CP	'.'
+	JR	Z,P83_EXT
+	CALL	TO_UP
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	INC	C
+	DJNZ	P83_N
+P83_NSK:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_OK
+	CP	'.'
+	JR	Z,P83_EXT
+	INC	HL
+	JR	P83_NSK
+P83_EXT:
+	INC	HL
+	POP	DE
+	PUSH	DE
+	LD	A,E
+	ADD	A,9
+	LD	E,A
+	JR	NC,P83_E0
+	INC	D
+P83_E0:
+	LD	B,3
+P83_E:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_OK
+	CALL	TO_UP
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	P83_E
+P83_OK:
+	POP	DE
+	LD	A,C
+	OR	A
+	JR	Z,P83_BAD
+	OR	A
+	RET
+P83_BAD:
+	SCF
+	RET
+
+TO_UP:
+	CP	'a'
+	RET	C
+	CP	'z'+1
+	RET	NC
+	SUB	20H
+	RET
+
+;------------------------------------------------------------------------------
+; Tier 1 Browser & Tier 2 Modal Rendering (UI_UX_DESIGN.md Conformance)
+;------------------------------------------------------------------------------
+RENDER_BROWSER:
+	CALL	HOST_HIDE_CURSOR
+	LD	DE,STR_CLS
+	CALL	PRINT_STR_Z
+	LD	A,(HOST_ROWS)
+	SUB	BROWSER_LINES
+	JR	NC,RB_TP
+	XOR	A
+RB_TP:
+	SRL	A
+	LD	(TOP_PAD),A
+	LD	B,0
+	LD	DE,STR_TITLE
+	CALL	PRINT_CENTERED_B
+	LD	B,1
+	CALL	DRAW_RULE_B
+	LD	B,2
+	CALL	LOCATE_BROWSER_B
+	LD	DE,STR_BAN_1
+	CALL	PRINT_STR_Z
+	LD	DE,CUR_DIR_PATH
+	CALL	PRINT_STR_Z
+	LD	DE,STR_BAN_2
+	CALL	PRINT_STR_Z
+	LD	A,(DIR_COUNT)
+	CALL	PRINT_DEC8_H
+	LD	A,']'
+	CALL	HOST_PUTC
+	LD	B,3
+	CALL	DRAW_RULE_B
+
+	LD	A,(DIR_COUNT)
+	OR	A
+	JR	NZ,RB_LIST
+	LD	B,5
+	LD	DE,STR_EMPTY
+	CALL	PRINT_CENTERED_B
+	JR	RB_BOT
+
+RB_LIST:
+	LD	C,0
+RB_RL:
+	LD	A,C
+	CP	VIS_ROWS
+	JR	NC,RB_BOT
+	LD	A,(SCROLL_TOP)
+	ADD	A,C
+	LD	D,A
+	LD	A,(DIR_COUNT)
+	CP	D
+	JR	Z,RB_BOT
+	JR	C,RB_BOT
+	PUSH	BC
+	PUSH	DE
+	LD	A,4
+	ADD	A,C
+	LD	B,A
+	CALL	LOCATE_BROWSER_B
+	POP	DE
+	LD	A,(SEL_IDX)
+	CP	D
+	JR	NZ,RB_NINV
+	PUSH	DE
+	LD	DE,STR_REV_ON
+	CALL	PRINT_STR_Z
+	LD	A,'>'
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+	POP	DE
+	JR	RB_ENT
+RB_NINV:
+	LD	A,' '
+	CALL	HOST_PUTC
+	CALL	HOST_PUTC
+RB_ENT:
+	PUSH	DE
+	LD	A,D
+	CALL	GET_DIR_ENTRY_PTR
+	CALL	PRINT_ENTRY_ROW
+	POP	DE
+	LD	A,(SEL_IDX)
+	CP	D
+	JR	NZ,RB_RNX
+	LD	DE,STR_REV_OFF
+	CALL	PRINT_STR_Z
+RB_RNX:
+	POP	BC
+	INC	C
+	JR	RB_RL
+
+RB_BOT:
+	LD	B,12
+	CALL	DRAW_RULE_B
+	LD	B,13
+	CALL	LOCATE_BROWSER_B
+	LD	DE,STR_FP_PRE
+	CALL	PRINT_STR_Z
+	LD	DE,FMT_BUF
+	CALL	SEC_FMT_HOST_FP
+	LD	DE,FMT_BUF
+	CALL	PRINT_STR_Z
+	LD	B,14
+	CALL	DRAW_RULE_B
+	LD	B,15
+	LD	DE,STR_FOOTER
+	JP	PRINT_CENTERED_B
+
+PRINT_ENTRY_ROW:
+	PUSH	HL
+	LD	B,8
+PER_N:
+	LD	A,(HL)
+	INC	HL
+	CALL	HOST_PUTC
+	DJNZ	PER_N
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	B,3
+PER_E:
+	LD	A,(HL)
+	INC	HL
+	CALL	HOST_PUTC
+	DJNZ	PER_E
+	LD	B,3
+	CALL	PRINT_SPACES_B
+	POP	HL
+	LD	BC,11
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	DIR_TAG_MARKER
+	JR	NZ,PER_SZ
+	LD	DE,STR_DIR_TAG
+	JP	PRINT_STR_Z
+PER_SZ:
+	CALL	PRINT_DEC8_H
+	LD	DE,STR_REC_TAG
+	JP	PRINT_STR_Z
+
+;------------------------------------------------------------------------------
+; Compact 50-Col Centered Modal Box Primitives (Zero Padded Strings!)
+;------------------------------------------------------------------------------
+CALC_MODAL_POS:
+	LD	A,(HOST_ROWS)
+	SUB	10
+	JR	NC,CMP_R
+	XOR	A
+CMP_R:
+	SRL	A
+	LD	(MODAL_ROW),A
+	LD	A,(HOST_COLS)
+	SUB	50
+	JR	NC,CMP_C
+	XOR	A
+CMP_C:
+	SRL	A
+	LD	(MODAL_COL),A
+	RET
+
+LOCATE_MODAL_B:
+	LD	A,(MODAL_ROW)
+	ADD	A,B
+	LD	B,A
+	LD	A,(MODAL_COL)
+	LD	C,A
+	JP	HOST_LOCATE_RC
+
+; DRAW_BOX_TOP_B: Draw "+------------------------------------------------+"
+DRAW_BOX_TOP_B:
+	CALL	LOCATE_MODAL_B
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	B,48
+	LD	A,'-'
+	CALL	REPEAT_CH_B
+	LD	A,'+'
+	JP	HOST_PUTC
+
+; DRAW_MODAL_CTR: Draw "|<left_sp><str DE><right_sp>|" (50 cols exact)
+DRAW_MODAL_CTR:
+	PUSH	DE
+	CALL	LOCATE_MODAL_B
+	LD	A,'|'
+	CALL	HOST_PUTC
+	POP	DE
+	CALL	STRLEN_DE		; B = len
+	LD	A,48
+	SUB	B
+	JR	NC,DMC_OK
+	XOR	A
+DMC_OK:
+	LD	C,A			; C = total pad spaces
+	SRL	A			; A = left pad
+	LD	B,A
+	LD	A,C
+	SUB	B			; A = right pad
+	PUSH	AF
+	PUSH	DE
+	CALL	PRINT_SPACES_B
+	POP	DE
+	CALL	PRINT_STR_Z
+	POP	AF
+	LD	B,A
+	CALL	PRINT_SPACES_B
+	LD	A,'|'
+	JP	HOST_PUTC
+
+; MODAL_HDR_3: Calc pos, hide cursor, draw rows 0 (top), 1 (title DE), 2 (top)
+MODAL_HDR_3:
+	PUSH	DE
+	CALL	CALC_MODAL_POS
+	CALL	HOST_HIDE_CURSOR
+	LD	B,0
+	CALL	DRAW_BOX_TOP_B
+	POP	DE
+	LD	B,1
+	CALL	DRAW_MODAL_CTR
+	LD	B,2
+	JP	DRAW_BOX_TOP_B
+
+; MODAL_FOOT_B: Draw rows B (top), B+1 (DE footer), B+2 (top)
+MODAL_FOOT_B:
+	PUSH	DE
+	PUSH	BC
+	CALL	DRAW_BOX_TOP_B
+	POP	BC
+	POP	DE
+	INC	B
+	PUSH	BC
+	CALL	DRAW_MODAL_CTR
+	POP	BC
+	INC	B
+	JP	DRAW_BOX_TOP_B
+
+; MODAL_WAIT_KEY_B: Draw footer STR_BOX_KEY at B..B+2, wait key, show cursor
+MODAL_WAIT_KEY_B:
+	LD	DE,STR_BOX_KEY
+	CALL	MODAL_FOOT_B
+	CALL	HOST_GET_KEY
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	OR	A
+	RET
+
+SHOW_MSG_MODAL:
+	PUSH	DE
+	LD	DE,STR_MSG_TITLE
+	CALL	MODAL_HDR_3
+	POP	DE
+	LD	B,3
+	CALL	DRAW_MODAL_CTR
+	LD	B,4
+	JP	MODAL_WAIT_KEY_B
+
+SHOW_CONFIRM_MODAL:
+	PUSH	DE
+	LD	DE,STR_MSG_TITLE
+	CALL	MODAL_HDR_3
+	POP	DE
+	LD	B,3
+	CALL	DRAW_MODAL_CTR
+	LD	B,4
+	LD	DE,STR_BOX_YN
+	CALL	MODAL_FOOT_B
+SCM_K:
+	CALL	HOST_GET_KEY
+	CALL	TO_UP
+	CP	'Y'
+	JR	Z,SCM_Y
+	CP	'N'
+	JR	Z,SCM_N
+	CP	1BH
+	JR	Z,SCM_N
+	JR	SCM_K
+SCM_Y:
+	OR	A
+	RET
+SCM_N:
+	SCF
+	RET
+
+PROMPT_FILENAME:
+	CALL	MODAL_HDR_3
+	LD	B,3
+	LD	DE,STR_BOX_INP
+	CALL	DRAW_MODAL_CTR
+	LD	B,4
+	CALL	DRAW_BOX_TOP_B
+	LD	A,(MODAL_ROW)
+	ADD	A,3
+	LD	B,A
+	LD	A,(MODAL_COL)
+	ADD	A,16
+	LD	C,A
+	CALL	HOST_LOCATE_RC
+	XOR	A
+	LD	(INP_LEN),A
+	LD	(INPUT_BUF),A
+	CALL	HOST_SHOW_CURSOR
+PF_LP:
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,PF_CAN
+	CP	0DH
+	JR	Z,PF_OK
+	CP	08H
+	JR	Z,PF_BS
+	CP	7FH
+	JR	Z,PF_BS
+	CP	21H
+	JR	C,PF_LP
+	CP	7FH
+	JR	NC,PF_LP
+	LD	C,A
+	LD	A,(INP_LEN)
+	CP	12
+	JR	NC,PF_LP
+	LD	E,A
+	LD	D,0
+	LD	HL,INPUT_BUF
+	ADD	HL,DE
+	LD	A,C
+	CALL	TO_UP
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	CALL	HOST_PUTC
+	LD	HL,INP_LEN
+	INC	(HL)
+	JR	PF_LP
+PF_BS:
+	LD	A,(INP_LEN)
+	OR	A
+	JR	Z,PF_LP
+	DEC	A
+	LD	(INP_LEN),A
+	LD	E,A
+	LD	D,0
+	LD	HL,INPUT_BUF
+	ADD	HL,DE
+	LD	(HL),0
+	LD	A,08H
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	A,08H
+	CALL	HOST_PUTC
+	JR	PF_LP
+PF_OK:
+	LD	A,(INP_LEN)
+	OR	A
+	JR	Z,PF_CAN
+	OR	A
+	RET
+PF_CAN:
+	SCF
+	RET
+
+DRAW_RULE_B:
+	CALL	LOCATE_BROWSER_B
+	LD	B,72
+	LD	A,'='
+REPEAT_CH_B:
+	INC	B
+	DEC	B
+	RET	Z
+RCB_LP:
+	CALL	HOST_PUTC
+	DJNZ	RCB_LP
+	RET
+
+PRINT_SPACES_B:
+	LD	A,' '
+	JR	REPEAT_CH_B
+
+STRLEN_DE:
+	PUSH	DE
+	LD	B,0
+SLD_LP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,SLD_DN
+	INC	DE
+	INC	B
+	JR	SLD_LP
+SLD_DN:
+	POP	DE
+	RET
+
+LOCATE_BROWSER_B:
+	LD	A,(TOP_PAD)
+	ADD	A,B
+	LD	B,A
+	LD	A,(HOST_COLS)
+	SUB	72
+	JR	NC,LBB_C
+	XOR	A
+LBB_C:
+	SRL	A
+	LD	C,A
+	JP	HOST_LOCATE_RC
+
+PRINT_CENTERED_B:
+	PUSH	DE
+	LD	A,(TOP_PAD)
+	ADD	A,B
+	LD	B,A
+	LD	C,0
+	CALL	HOST_LOCATE_RC
+	POP	DE
+	CALL	STRLEN_DE
+	LD	A,(HOST_COLS)
+	SUB	B
+	JR	C,PCB_PR
+	SRL	A
+	LD	B,A
+	PUSH	DE
+	CALL	PRINT_SPACES_B
+	POP	DE
+PCB_PR:
+	JP	PRINT_STR_Z
+
+PRINT_STR_Z:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CALL	HOST_PUTC
+	INC	DE
+	JR	PRINT_STR_Z
+
+PRINT_DEC8_H:
+	LD	C,0
+	LD	B,100
+	CALL	PD8_DIV
+	LD	B,10
+	CALL	PD8_DIV
+	ADD	A,'0'
+	JP	HOST_PUTC
+PD8_DIV:
+	LD	D,'0'-1
+PD8_SUB:
+	INC	D
+	SUB	B
+	JR	NC,PD8_SUB
+	ADD	A,B
+	PUSH	AF
+	LD	A,D
+	CP	'0'
+	JR	NZ,PD8_EMIT
+	LD	A,C
+	OR	A
+	JR	Z,PD8_SK
+	LD	A,'0'
+PD8_EMIT:
+	LD	C,1
+	CALL	HOST_PUTC
+PD8_SK:
+	POP	AF
+	RET
+
+;------------------------------------------------------------------------------
+; Host API Initialization, Abort Check & Compact Trampolines
+;------------------------------------------------------------------------------
+NW_CHECK_ABORT:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	HOST_CHECK_KEY
+	JR	Z,NCA_NO
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,NCA_YES
+	CP	03H
+	JR	Z,NCA_YES
+NCA_NO:
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+NCA_YES:
+	POP	HL
+	POP	DE
+	POP	BC
+	SCF
+	RET
+
+INIT_HOST_API:
+	LD	A,(IX+0)
+	CP	'S'
+	JR	NZ,IHA_IY
+	LD	A,(IX+1)
+	CP	'E'
+	JR	Z,IHA_OK
+IHA_IY:
+	PUSH	IY
+	POP	IX
+	LD	A,(IX+0)
+	CP	'S'
+	JR	NZ,IHA_ERR
+	LD	A,(IX+1)
+	CP	'E'
+	JR	NZ,IHA_ERR
+IHA_OK:
+	LD	(HOST_API_PTR),IX
+	LD	A,(IX+14)
+	LD	(HOST_COLS),A
+	LD	A,(IX+16)
+	LD	(HOST_ROWS),A
+	LD	L,(IX+4)
+	LD	H,(IX+5)
+	LD	(HOST_LINE_PTR),HL
+	LD	L,(IX+10)
+	LD	H,(IX+11)
+	LD	(HOST_TOTAL_PTR),HL
+	OR	A
+	RET
+IHA_ERR:
+	SCF
+	RET
+
+HOST_CHECKOUT_LINE:
+	PUSH	HL
+	LD	HL,18
+	JR	CALL_HOST_HL
+HOST_COMMIT_LINE:
+	PUSH	HL
+	LD	HL,21
+	JR	CALL_HOST_HL
+HOST_PUTC:
+	PUSH	HL
+	LD	HL,24
+	JR	CALL_HOST_HL
+HOST_GET_KEY:
+	PUSH	HL
+	LD	HL,30
+	JR	CALL_HOST_HL
+HOST_CHECK_KEY:
+	PUSH	HL
+	LD	HL,46
+	JR	CALL_HOST_HL
+HOST_CLEAR_DOC:
+	PUSH	HL
+	LD	HL,49
+	JR	CALL_HOST_HL
+HOST_LOCATE_RC:
+	PUSH	HL
+	LD	HL,52
+	JR	CALL_HOST_HL
+HOST_HIDE_CURSOR:
+	PUSH	HL
+	LD	HL,76
+	JR	CALL_HOST_HL
+HOST_SHOW_CURSOR:
+	PUSH	HL
+	LD	HL,79
+CALL_HOST_HL:
+	PUSH	DE
+	LD	DE,(HOST_API_PTR)
+	ADD	HL,DE
+	POP	DE
+	EX	(SP),HL
+	RET
+
+;==============================================================================
+; Shared Next ESP-01 UART (Minimal) + CP/NET-SEC v2.0 Symmetric Crypto
+;==============================================================================
+	INCLUDE	"../tools/next_wifi/next_uart.inc"
+	INCLUDE	"../tools/cpnet_crypto/cpnet_crypto.inc"
+
+;==============================================================================
+; Compact Read-Only Strings (Auto-Centered at Runtime)
+;==============================================================================
+TBL_ABOUT:
+	DW	STR_ABT_L1, STR_ABT_L2, STR_ABT_L3
+TBL_HELP:
+	DW	STR_HLP_L1, STR_HLP_L2, STR_HLP_L3, STR_HLP_L4
+
+STR_CLS:	DB	1BH,"[2J",1BH,"[H",0
+STR_REV_ON:	DB	1BH,"[7m",0
+STR_REV_OFF:	DB	1BH,"[0m",0
+STR_CPNET_TAG:	DB	"CPNET:"
+STR_PASSWORD:	DB	"PASSWORD"
+STR_DOTDOT:	DB	"..",0
+STR_DOTDOT_11:	DB	"..         "
+STR_DIR_TAG:	DB	"<DIR>     ",0
+STR_REC_TAG:	DB	" rec ",0
+STR_TITLE:	DB	"SE - CP/NET-SEC v2.0 WiFi",0
+STR_BAN_1:	DB	"ChaCha20+HMAC Dir:[",0
+STR_BAN_2:	DB	"] Items:[",0
+STR_FP_PRE:	DB	"Host ID: ",0
+STR_FOOTER:	DB	"[^K]=Help [CR]=Open [S]=Save [ESC]=Exit",0
+STR_EMPTY:	DB	"(empty - [S] to save)",0
+
+STR_MSG_TITLE:	DB	"CP/NET-SEC WiFi",0
+STR_BOX_KEY:	DB	"Press any key",0
+STR_BOX_YN:	DB	"[Y]es  [N]o  [ESC]=Cancel",0
+STR_BOX_INP:	DB	"File: [            ] [Enter]=OK",0
+
+STR_ABT_TITLE:
+	DB	"CPNETW.PRL v"
+	INCLUDE	"ver_gen/ver_cpnetw.inc"
+	DB	0
+STR_ABT_L1:	DB	"Encrypted WiFi CP/NET (NextCPM)",0
+STR_ABT_L2:	DB	"ChaCha20+HMAC-SHA256 ESP $133B",0
+STR_ABT_L3:	DB	"Uses NEXTWIFI cache (8KB Slot3)",0
+
+STR_CFG_TITLE:	DB	"CPNETW Config",0
+STR_CFG_NONE	EQU	STR_ERR_NOSES
+STR_CFG_TMO:	DB	"[T] Timeout: [ "
+STR_CFG_T_DIG:	DB	"4s ]",0
+STR_CFG_KEYS:	DB	"[T]=Change  [ESC]=Exit",0
+
+STR_HLP_TITLE:	DB	"CPNETW Help",0
+STR_HLP_L1:	DB	"Up/Dn, k/j: Move cursor",0
+STR_HLP_L2:	DB	"Enter/BS  : Open / Parent",0
+STR_HLP_L3:	DB	"[S]/[D]   : Save / Delete",0
+STR_HLP_L4:	DB	"[L]/ESC   : Refresh / Exit",0
+
+STR_ERR_NOSES:	DB	"Run NEXTWIFI CONNECT first",0
+STR_ERR_CONN:	DB	"WiFi timeout / MAC error",0
+STR_ERR_OPEN:	DB	"Open failed",0
+STR_ERR_SAVE:	DB	"Save failed",0
+STR_ERR_OOM:	DB	"Truncated: Far RAM full",0
+STR_ERR_NAME:	DB	"Invalid 8.3 name",0
+STR_OK_SAVED:	DB	"Encrypted & saved",0
+STR_CONF_DEL:	DB	"Delete selected file?",0
+STR_PRM_SAVE:	DB	"Save to WiFi",0
+
+;==============================================================================
+; Uninitialized BSS (Zero Binary Footprint, Defined via EQU)
+;==============================================================================
+BSS_START:
+HOST_API_PTR	EQU	BSS_START
+HOST_LINE_PTR	EQU	HOST_API_PTR + 2
+HOST_TOTAL_PTR	EQU	HOST_LINE_PTR + 2
+HOST_COLS	EQU	HOST_TOTAL_PTR + 2
+HOST_ROWS	EQU	HOST_COLS + 1
+TOP_PAD		EQU	HOST_ROWS + 1
+MODAL_ROW	EQU	TOP_PAD + 1
+MODAL_COL	EQU	MODAL_ROW + 1
+INP_LEN		EQU	MODAL_COL + 1
+SEL_IDX		EQU	INP_LEN + 1
+SCROLL_TOP	EQU	SEL_IDX + 1
+DIR_COUNT	EQU	SCROLL_TOP + 1
+DOC_CHANGED	EQU	DIR_COUNT + 1
+HAS_SUBDIR_EXT	EQU	DOC_CHANGED + 1
+REC_POS		EQU	HAS_SUBDIR_EXT + 1
+SESS_ID		EQU	REC_POS + 1
+SEC_CACHE_FLAGS	EQU	SESS_ID + 1
+CUR_LINE_NUM	EQU	SEC_CACHE_FLAGS + 1	; 2B
+CUR_LINE_LEN	EQU	CUR_LINE_NUM + 2	; 2B
+SAVE_TOTAL	EQU	CUR_LINE_LEN + 2	; 2B
+AUTH_TOKEN	EQU	SAVE_TOTAL + 2		; 8B
+FMT_BUF		EQU	AUTH_TOKEN + 8		; 20B (shared w/ INPUT_BUF)
+INPUT_BUF	EQU	FMT_BUF			; 14B modal input buffer
+CUR_DIR_PATH	EQU	FMT_BUF + 20		; 16B
+WORK_FCB	EQU	CUR_DIR_PATH + 16	; 36B
+DIR_ENTRIES	EQU	WORK_FCB + 36		; 12 * 12 = 144B
+CRYPTO_BSS	EQU	DIR_ENTRIES + (MAX_DIR_FILES * DIR_ENTRY_SZ)
+PKT_TX_BUF	EQU	SEC_WIRE_BUF + 6	; Zero-copy in SEC_WIRE_BUF!
+BDOS_REQ_BUF	EQU	SEC_WIRE_BUF + 7	; 166B payload in-place
+REC_BUF		EQU	SEC_WIRE_BUF + 44	; 128B record in-place
+PKT_RX_BUF	EQU	SEC_WIRE_BUF		; Alias RX onto idle WIRE_BUF!
+BSS_END		EQU	CRYPTO_BSS + CRYPTO_BSS_SIZE
+BSS_SIZE	EQU	BSS_END - BSS_START
