@@ -5019,8 +5019,8 @@ have been resolved and archived.
 - **Status**: Resolved / Fully Verified (0 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
   2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25, 2.3.26,
-  2.3.27, 2.3.28, 2.3.29, 2.3.30, 2.3.31 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7,
-  2.3.8 Rejected).
+  2.3.27, 2.3.28, 2.3.29, 2.3.30, 2.3.31, 2.3.32 Resolved; Bugs 2.3.2, 2.3.6,
+  2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -5536,6 +5536,35 @@ have been resolved and archived.
       `SS+Q/W/E/I` ignored cleanly), and ~11 ms 28 MHz membrane settle
       debounce (`HKG_DEBOUNCE_DELAY`). Verified live in ZEsarUX and under real
       NextZXOS `.nexload SE.NEX`.
+  - [x] **Bug 2.3.32: `SE.NEX` File Browser Defaults to `A0:` and Cannot
+    Navigate to `C:` or Subdirectories on NextZXOS [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_storage.asm`;
+      `src/hal/next_native/hal_next_esx_tramp.asm`;
+      `src/core/ui_browser.asm`; `src/core/plugin_mgr.asm`;
+      `src/se_next.asm`; `tests/test_se_nex_regression.py`.
+    - *Issue*: `NBDOS_GET_DISK` returned zero-initialized BSS (`0` = `A:`)
+      without querying NextZXOS via `F_GETCWD`; `PRELOAD_DRIVE_USER_PREFIX`
+      and `FCB_TO_FILENAME_STR` emitted CP/M user area digits (`A0:`, `C0:`);
+      `NBDOS_SELECT_DISK`, `NBDOS_OPEN_FILE`, `NBDOS_MAKE_FILE`,
+      `NBDOS_DELETE_FILE`, `NBDOS_COMPUTE_SIZE`, and `NBDOS_SEARCH_FIRST`
+      hardcoded `ESX_DRIVE_CURRENT` (`*`) and ignored `FCB[0]`;
+      `CHECK_CPM_DRIVE_EXISTS` blindly returned valid without probing NextZXOS;
+      and `NBDOS_SEARCH_NEXT` filtered out directories (`0x10`) with no
+      `F_CHDIR` support.
+    - *Resolution*: Added `NATIVE_INIT_DRIVE` (`F_GETCWD('*')` drive/path
+      detection defaulting to `C:`), `NATIVE_DRIVE_TO_ESX` (`((drv-1)<<3)|1`),
+      `NATIVE_CHECK_DRIVE_EXISTS` (`F_GETCWD` mount probe + `Drive Not
+      Available` modal), `M_GETSETDRV` in `NBDOS_SELECT_DISK`, drive-aware
+      file/directory syscalls with `NEXT_BOOT_CWD` fallback for `.OVL`/`.PRL`,
+      subdirectory listing (`DMA+12=0x10` -> `DIR/` + synthetic `../`),
+      `NATIVE_HANDLE_DIR_INPUT` (`F_CHDIR` for `/`, `..`, `DIR/`, `C:/DIR/`,
+      pathed open/save `C:/DIR/FILE`), `NATIVE_SAVE_DOC_CWD` /
+      `NATIVE_RESTORE_DOC_CWD`, omitted CP/M user digits under
+      `TARGET_NEXT_NATIVE`, and stubbed dead CP/M `FATFS.PRL` VFS handlers in
+      `plugin_mgr.asm` (shrinking `SE_NEX.BIN` to `48,640 B`, `BSS_END =
+      0xF481`, `+2,687 B` headroom). Verified live in ZEsarUX and real
+      NextZXOS (`C:/`, `C:/SE/NATIVE/`, `A:` rejection, `HELPNEXT.OVL`
+      fallback, and SD card save fidelity).
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
