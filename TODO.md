@@ -4982,8 +4982,9 @@ have been resolved and archived.
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
 - **Status**: Resolved / Fully Verified (0 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
-  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25 Resolved; Bugs
-  2.3.2, 2.3.6, 2.3.7, 2.3.8 Rejected).
+  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25, 2.3.26,
+  2.3.27, 2.3.28, 2.3.29, 2.3.30 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+  Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -5380,6 +5381,98 @@ have been resolved and archived.
     - *Resolution*: Set `LD IX,0` (`ESX_SEEK_SET`) and `LD IX,2`
       (`ESX_SEEK_END`) alongside `L` in `NATIVE_SEEK_RANDOM` and
       `NBDOS_COMPUTE_SIZE` in `src/hal/next_native/hal_next_storage.asm`.
+  - [x] **Bug 2.3.26: `SE.NEX` Overwrites NextZXOS Reserved Banks `0..8` and
+    Writes Wrong `entryBank` Offset Causing Real-Hardware Black Screen
+    [FIXED]**:
+    - *Reference*: `tools/build_nex.py`; `tests/test_next_targets.py`;
+      `NextZXOS_and_esxDOS_APIs.pdf` (p. 17).
+    - *Issue*: `tools/build_nex.py` placed `SE_NEX.BIN` in 16 KB Banks
+      `8, 9, 10` (8 KB pages `16..21`) and the boot stub in Bank `0` (pages
+      `0..1`), clobbering NextZXOS reserved 8 KB pages `0..17` (Bank `8`,
+      pages `16..17`) and Layer 2 pages `18..23` during `.nexload`. It also
+      wrote `entryBank` to header offset `131` (loading bar color) instead of
+      `139` and omitted `coreVersion` (`3.0.0`). On real ZX Spectrum Next
+      hardware (reproduced under real NextZXOS `tbblue.mmc` in ZEsarUX),
+      `.nexload SE.NEX` crashed immediately with a black screen (`PC=0001`,
+      `NextReg 0x6B=00h`).
+    - *Resolution*: Relocated `SE.NEX` in `tools/build_nex.py` to Banks
+      `12, 13, 14, 15` (8 KB pages `24..31`, `entryBank = 15` at offset `139`,
+      `coreVersion = 3.0.0`), leaving NextZXOS pages `0..17`, Layer 2 pages
+      `18..23`, and Far RAM pages `32..79` disjoint (`ac52d24`). Updated
+      `tests/test_next_targets.py` and validated on real hardware alongside
+      the minimal `HELLO.NEX` diagnostic (`274bbeb`).
+  - [x] **Bug 2.3.27: `SE.NEX` Invokes `RST 08h` With ROM 1, Bank 5, and
+    Bank 0 Unmapped and `IX` Buffers Outside `$8000..$BFFF` [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_esx_tramp.asm`;
+      `src/hal/next_native/hal_next_storage.asm`; `src/se_next.asm`;
+      `NextZXOS_and_esxDOS_APIs.pdf` (pp. 2, 25, 39).
+    - *Issue*: `SE.NEX` executed `RST 08h` from Slot 6 (`$Cxxx`) with SE RAM
+      mapped over `$2000..$7FFF` (unmapping 48K ROM 1 and Bank 5 system
+      variables `$5B00..$5FFF`) and passed `IX` pointers in `$C000..$FFFF`
+      (`CFG_IO_BUF`, `PLUGIN_TPA_SLOT`, `FAR_BDOS_DMA`, `NEXT_DOT_PATH`),
+      colliding with DivMMC `$0000..$3FFF` automapping and `+3DOS` Bank 7
+      paging at `$C000..$FFFF`. Headless ZEsarUX `--enable-esxdos-handler`
+      masked this by trapping `0x0008` on the host without running NextZXOS.
+    - *Resolution*: Added `src/hal/next_native/hal_next_esx_tramp.asm`
+      (`NEXT_ESX_CALL`, bounds-checked in `$8000..$BFFF` by `build_nex.py`)
+      with a private `$8000..$BFFF` stack and bounce buffers
+      (`NEXT_ESX_DMA_BUF`, `NEXT_ESX_PATH_BUF`, `NEXT_ESX_DIR_BUF`,
+      `NEXT_ESX_STAT_BUF`, `NEXT_DOT_PATH`). Around every `RST 08h`, it
+      disables Layer 2 writes (`port $123B`), maps canonical ROM3/Bank5/Bank0
+      (`MMU0..3/6..7`), forces `DI` immediately on return, and restores SE's
+      MMU slots and stack (`ac52d24`). Verified on real NextZXOS and hardware.
+  - [x] **Bug 2.3.28: `hal_next_console.asm` Wipes Bank 5 Sysvars
+    (`$5B00..$5FFF`), Assumes 48K ROM Font at `$3D00`, and Leaves Layer 2 /
+    Global Transparency Unconfigured [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_console.asm`;
+      `tools/next_hello/font8x8.inc`; `tests/test_se_nex_regression.py`.
+    - *Issue*: `NEXT_INIT_TILEMAP_HW` placed Tilemap VRAM and tile defs in
+      Bank 5 page 10 (`$4000..$5FFF`, `NextReg 0x6E=00h`, `0x6F=18h`),
+      zeroing `$5800..$5FFF` and destroying NextZXOS sysvars `$5B00..$5FFF`.
+      It also copied glyphs from `$3D00` without guaranteeing 48K ROM paging,
+      omitted explicit Layer 2 disable (`port $123B` / `NextReg 0x69`) after
+      NextZXOS Browser launch, and omitted `NextReg 0x14=E3h` required for
+      opaque black pixels in Text Mode.
+    - *Resolution*: Moved Tilemap VRAM and tile defs to Bank 5 page 11
+      (`$6000..$7FFF`, `NEXT_TILEMAP_PAGE=0x0B`, `NextReg 0x6E=20h`,
+      `0x6F=38h`), embedded the clean-room 8x8 ASCII font
+      (`tools/next_hello/font8x8.inc`), disabled Layer 2 (`port $123B=0`,
+      `NextReg 0x69=00h`), set `NextReg 0x14=E3h`, and updated
+      `TILEMAP_ZONE0_OFFSET` to `0x56000` in `tests/test_se_nex_regression.py`
+      (`ac52d24`).
+  - [x] **Bug 2.3.29: Spurious `EI` Over Unmapped ROM/Bank 5 and `$5C08`
+    Self-Corruption in Native Next HAL [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_console.asm`;
+      `src/hal/next_native/hal_next_memory.asm`;
+      `src/hal/next_native/hal_next_keyboard.asm`; `src/se_next.asm`.
+    - *Issue*: `NEXT_TILE_RESTORE_SLOT0`, `NEXT_INIT_TILEMAP_HW`, and
+      `NSB_RESTORE_SLOT0` executed `EI` while SE RAM pages were mapped at
+      `$2000..$7FFF`, letting 50 Hz `IM 1` interrupts (`$0038`) write
+      `FRAMES`/`LAST_K` (`$5C78`/`$5C08`) over SE code. `HAL_KEYBOARD_INIT`
+      also wrote `0` to `$5C08` over SE code despite using direct port matrix
+      polling, and standalone `EXIT_PROGRAM` executed `HALT` under `DI`.
+    - *Resolution*: Added `DI` at `START`, removed all three `EI` instructions
+      in `hal_next_console.asm` and `hal_next_memory.asm`, removed
+      `LD (SYSVAR_LAST_K),A` in `hal_next_keyboard.asm`, and replaced `HALT`
+      with `JR EXIT_NEXT_HALT` after `NextReg 0x02=1` soft reset (`ac52d24`).
+  - [x] **Bug 2.3.30: Real NextZXOS `F_OPENDIR` Rejects `"."` (`esx_enotdir`
+    17), `F_SEEK` Mode 2 Misused as `SEEK_END`, and Stale `Makefile` Native
+    Next Dependency Glob [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_storage.asm`; `Makefile`;
+      `NextZXOS_and_esxDOS_APIs.pdf` (pp. 43–46).
+    - *Issue*: Under real NextZXOS, `NBDOS_SEARCH_FIRST` passed `"."` to
+      `F_OPENDIR` (`$A3`), failing with `A=17` (`esx_enotdir`) so the
+      Open/Save File browser reported `[No files found on current drive]`.
+      `NBDOS_COMPUTE_SIZE` passed mode `2` (`esx_seek_bwd`, not `SEEK_END`)
+      to `F_SEEK` (`$9F`), returning 0 bytes. `Makefile` `SE_NEXT_NAT_DEPS`
+      globbed non-existent `src/hal/next/*.asm` instead of
+      `src/hal/next_native/*.asm`, skipping rebuilds after HAL edits.
+    - *Resolution*: Updated `NSF_OPEN` to query `F_GETCWD` (`$A8`) into
+      `NEXT_ESX_PATH_BUF` before `F_OPENDIR` (with `"."` fallback for legacy
+      esxDOS traps), switched `NBDOS_COMPUTE_SIZE` to `F_FSTAT` (`$A1`)
+      reading the 32-bit size at `+7`, and fixed `SE_NEXT_NAT_DEPS` in
+      `Makefile` (`ac52d24`). Verified directory listing, file load, edit,
+      FAT SD write-back, and soft reset under real NextZXOS and hardware.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
