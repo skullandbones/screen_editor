@@ -254,7 +254,7 @@ def step1_build_and_hygiene() -> bool:
                 )
                 return False
         if rel == "GITNEXT.COM":
-            for marker in (b"--ALLOW-TOOLS", b"ALLOW_TOOLS=1"):
+            for marker in (b"--ALLOW-TOOLS", b"--NO-DIRS", b"ALLOW_TOOLS=1"):
                 if marker not in blob:
                     print(
                         f"[-] Step 1: GITNEXT.COM missing tools marker "

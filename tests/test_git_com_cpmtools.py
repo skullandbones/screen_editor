@@ -521,6 +521,37 @@ def run_host_protocol_tests() -> bool:
 
         print("[+] Step 5: ALLOW_TOOLS=1 custom repo (NEXTSE) verified "
               "with zero native/ leakage.", flush=True)
+
+        # Also verify NO_DIRS=1 + MAP_NAMES=1 keeps flat mapped files and
+        # strictly excludes subdirectories (e.g. SE/native/SE)
+        with open(os.path.join(nse_dir, "SE", "readme_next.txt"), "wb") as fp:
+            fp.write(b"Mixed-case flat file\n")
+        subprocess.run(
+            ["git", "add", "SE/readme_next.txt"], cwd=nse_dir, check=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "Add mixed-case flat file"],
+            cwd=nse_dir, check=True,
+        )
+        with open(os.path.join(nse_dir, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[NEXTSE]\nSUBDIR=SE\nEOL=CRLF\nAUTOSYNC=1\n"
+                     "MAP_NAMES=1\nALLOW_TOOLS=1\nNO_DIRS=1\n")
+        cfg_nd = _read_meta(srv2, sid, sess, 0, "NEXTSE")
+        if b"NO_DIRS=1" not in cfg_nd or b"MAP_NAMES=1" not in cfg_nd:
+            print(f"[-] Step 5: CONFIG.GIT missing NO_DIRS=1. "
+                  f"Buffer: {repr(cfg_nd)}", flush=True)
+            return False
+        files_nd = _read_meta(srv2, sid, sess, 1, "NEXTSE")
+        sec_nd = files_nd.split(b"[NEXTSE]", 1)[1].split(b"\r\n[", 1)[0]
+        if (b"README_N.TXT=readme_next.txt" not in sec_nd
+                or b"NEXTFS.PRL" not in sec_nd
+                or b"native" in sec_nd):
+            print(f"[-] Step 5: NO_DIRS=1 + MAP_NAMES=1 filter mismatch. "
+                  f"Buffer: {repr(sec_nd)}", flush=True)
+            return False
+        print("[+] Step 5: NO_DIRS=1 + MAP_NAMES=1 mapped flat files while "
+              "excluding subdirectories.", flush=True)
         return True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

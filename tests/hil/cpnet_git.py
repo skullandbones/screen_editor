@@ -80,6 +80,7 @@ CLONE_FULL_HISTORY = 0x04
 CLONE_CRLF_COMMIT = 0x08
 CLONE_URL_CCP_UPPER = 0x10
 CLONE_ALLOW_TOOLS = 0x20
+CLONE_NO_DIRS = 0x40
 
 CLONE_STATE_RUNNING = 0x00
 CLONE_STATE_DONE_OK = 0x01
@@ -471,6 +472,7 @@ class RepoConfig:
     max_file_kb: int = DEFAULT_MAX_FILE_KB
     clone_mode: str = ""
     allow_tools: bool = False
+    no_dirs: bool = False
     drive: str = ""
     parent_tag: str = ""
     is_worktree: bool = False
@@ -627,6 +629,7 @@ class CpnetGitService:
         max_file_kb = DEFAULT_MAX_FILE_KB
         clone_mode = ""
         allow_tools = False
+        no_dirs = False
         try:
             with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
                 for raw in fp:
@@ -667,6 +670,8 @@ class CpnetGitService:
                             clone_mode = v.upper()
                         elif k == "ALLOW_TOOLS":
                             allow_tools = v.lower() in ("1", "true", "yes")
+                        elif k == "NO_DIRS":
+                            no_dirs = v.lower() in ("1", "true", "yes")
         except OSError:
             return None
         if not tag:
@@ -681,6 +686,7 @@ class CpnetGitService:
             max_file_kb=max_file_kb,
             clone_mode=clone_mode,
             allow_tools=allow_tools,
+            no_dirs=no_dirs,
         )
 
     def _resolve_git_dir(self, repo_dir: str) -> str:
@@ -889,6 +895,9 @@ class CpnetGitService:
                     clone_mode=parent_cfg.clone_mode if parent_cfg else "",
                     allow_tools=(
                         parent_cfg.allow_tools if parent_cfg else False
+                    ),
+                    no_dirs=(
+                        parent_cfg.no_dirs if parent_cfg else False
                     ),
                 )
             elif bind.get("tag"):
@@ -1320,6 +1329,9 @@ class CpnetGitService:
                 if not rel.startswith(prefix):
                     continue
                 rel = rel[len(prefix):]
+            if cfg.no_dirs and ("/" in rel or "\\" in rel):
+                skipped += 1
+                continue
             if _is_map_excluded_rel(rel, allow_tools=allow_tools):
                 skipped += 1
                 continue
@@ -1337,12 +1349,13 @@ class CpnetGitService:
                     continue
             candidates.append(rel)
 
-        ver_rel = self._ensure_se_version_inc(cfg)
-        if ver_rel and ver_rel not in candidates:
-            candidates.append(ver_rel)
-        for prel in self._ensure_plugin_build_files(cfg):
-            if prel not in candidates:
-                candidates.append(prel)
+        if not cfg.no_dirs:
+            ver_rel = self._ensure_se_version_inc(cfg)
+            if ver_rel and ver_rel not in candidates:
+                candidates.append(ver_rel)
+            for prel in self._ensure_plugin_build_files(cfg):
+                if prel not in candidates:
+                    candidates.append(prel)
 
         def _map_prio(rel_path: str) -> Tuple[int, str]:
             if "/" not in rel_path:
@@ -1549,6 +1562,8 @@ class CpnetGitService:
                 lines.append(f"CLONE_MODE={cfg.clone_mode}")
             if cfg.allow_tools:
                 lines.append("ALLOW_TOOLS=1")
+            if cfg.no_dirs:
+                lines.append("NO_DIRS=1")
             if cfg.drive:
                 lines.append(f"DRIVE={cfg.drive}")
             br = self._current_branch(cfg)
@@ -3566,6 +3581,7 @@ class CpnetGitService:
         conv_tools = (
             bool(job.flags & CLONE_ALLOW_TOOLS) or job.tag == CPMTOOLS_TAG
         )
+        conv_no_dirs = bool(job.flags & CLONE_NO_DIRS)
         used: Set[str] = set()
         moved = 0
         skipped = 0
@@ -3582,6 +3598,9 @@ class CpnetGitService:
                 if not rel.startswith(prefix):
                     continue
                 sub_rel = rel[len(prefix):]
+            if conv_no_dirs and ("/" in sub_rel or "\\" in sub_rel):
+                skipped += 1
+                continue
             if _is_map_excluded_rel(sub_rel, allow_tools=conv_tools):
                 skipped += 1
                 continue
@@ -3645,10 +3664,12 @@ class CpnetGitService:
         tools_line = (
             "ALLOW_TOOLS=1\n" if (job.flags & CLONE_ALLOW_TOOLS) else ""
         )
+        nodirs_line = "NO_DIRS=1\n" if conv_no_dirs else ""
         with open(cfg_path, "w", encoding="ascii") as fp:
             fp.write(
                 f"[{job.tag}]\nEOL=CRLF\nAUTOSYNC=1\n"
-                f"{subdir_line}{tools_line}MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
+                f"{subdir_line}{tools_line}{nodirs_line}"
+                f"MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
             )
         subprocess.run(
             ["git", "add", "CONFIG.GIT"],
@@ -3863,6 +3884,7 @@ class CpnetGitService:
 
             map_names = bool(job.flags & CLONE_MAP_NAMES)
             allow_tools_opt = bool(job.flags & CLONE_ALLOW_TOOLS)
+            no_dirs_opt = bool(job.flags & CLONE_NO_DIRS)
             cfg_lines = [f"[{job.tag}]"]
             if job.subdir:
                 cfg_lines.append(f"SUBDIR={job.subdir}")
@@ -3870,6 +3892,8 @@ class CpnetGitService:
             cfg_lines.append("AUTOSYNC=1")
             if allow_tools_opt:
                 cfg_lines.append("ALLOW_TOOLS=1")
+            if no_dirs_opt:
+                cfg_lines.append("NO_DIRS=1")
             if map_names:
                 cfg_lines.append("MAP_NAMES=1")
                 cfg_lines.append(f"MAX_FILE_KB={job.max_file_kb}")
@@ -3894,6 +3918,8 @@ class CpnetGitService:
             mode_lbl = "MAP" if map_names else "STRICT-8.3"
             if cfg is not None and cfg.is_tools_repo:
                 mode_lbl += "+TOOLS"
+            if no_dirs_opt:
+                mode_lbl += "+NO-DIRS"
             bind_lbl = (
                 f"bound to {job.drive}" if job.drive else "unbound (ANY)"
             )
