@@ -2543,7 +2543,13 @@ NEGOTIATE_IO_ENC:
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	RET	Z
+IFDEF TARGET_NEXT_CPM
+	; WiFi TCP link requires full FMT=0x82 encryption on every RPC
+	LD	A,1
+	LD	(CFG_ENCRYPT),A
+ELSE
 	CALL	LOAD_CONFIG_ENCRYPT
+ENDIF
 	LD	HL,PKT_BUF
 	LD	(HL),4			; sub = 4 SET_IO_MODE
 	INC	HL
@@ -5757,14 +5763,11 @@ GET_SES_ADDR:
 
 READ_CPM_TICKS:
 IFDEF TARGET_NEXT_CPM
-	; NextCPM has no HBIOS timer; stir R register into monotonic counter
-	LD	HL,(CUR_TICKS)
-	INC	HL
+	; NextCPM has no RomWBW 50Hz HBIOS timer; report 0 so host skips
+	; boot-timer rollback check instead of rejecting random values.
+	LD	HL,0
 	LD	(CUR_TICKS),HL
-	LD	A,R
-	LD	(CUR_TICKS+2),A
-	XOR	L
-	LD	(CUR_TICKS+3),A
+	LD	(CUR_TICKS+2),HL
 	RET
 ELSE
 	LD	HL,0
@@ -6062,6 +6065,13 @@ DGP_DIS:
 
 ; SEED_CRYPTO_ENTROPY: Stir HBIOS 50Hz timer, R register, and CMD_BUF
 SEED_CRYPTO_ENTROPY:
+IFDEF TARGET_NEXT_CPM
+	LD	B,8
+SCE_NX_R:
+	LD	A,R
+	CALL	CRYPTO_ENTROPY_MIX
+	DJNZ	SCE_NX_R
+ENDIF
 	LD	HL,CUR_TICKS
 	LD	B,4
 SCE_T:

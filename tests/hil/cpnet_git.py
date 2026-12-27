@@ -552,8 +552,10 @@ class CpnetGitService:
         clone_max_entries: int = DEFAULT_CLONE_MAX_ENTRIES,
         mapped_max_files: int = DEFAULT_MAPPED_MAX_FILES,
         max_worktrees: int = DEFAULT_MAX_WORKTREES,
+        require_crypto: bool = False,
     ) -> None:
         self.enabled = enabled
+        self.require_crypto = bool(require_crypto)
         self.git_root = os.path.abspath(git_root) if git_root else ""
         self._term_service = term_service
         self._auth_checker = auth_checker
@@ -2073,7 +2075,7 @@ class CpnetGitService:
                 if not self.enabled or len(payload) < 3:
                     return bytes([GIT_ERR_BAD_CMD])
                 s_id = payload[1]
-                enc_flag = 1 if payload[2] else 0
+                enc_flag = 1 if (payload[2] or self.require_crypto) else 0
                 if not self._is_authenticated(sid, s_id):
                     return bytes([GIT_ERR_AUTH])
                 st_io = self._get_client(sid)
@@ -2492,13 +2494,16 @@ class CpnetGitService:
             st.put_tag = tag
             st.put_name = fname
             st.put_buf.clear()
-            return bytes([GIT_OK, BULK_2K_CAP])
+            bulk_cap = 0x00 if self.require_crypto else BULK_2K_CAP
+            return bytes([GIT_OK, bulk_cap])
 
         if sub == 1:
             st.put_buf.extend(data[1:])
             return bytes([GIT_OK])
 
         if sub == 3:
+            if self.require_crypto:
+                return bytes([GIT_ERR_AUTH])
             if not st.put_name:
                 return bytes([GIT_ERR_BAD_CMD])
             self._pending_bulk = ("put", sid)
@@ -2595,10 +2600,11 @@ class CpnetGitService:
                     )
             except OSError:
                 return bytes([GIT_ERR_GENERAL])
+            bulk_cap = 0x00 if self.require_crypto else BULK_2K_CAP
             return (
                 bytes([GIT_OK])
                 + struct.pack("<II", len(st.get_buf), crc32_u32(st.get_buf))
-                + bytes([BULK_2K_CAP])
+                + bytes([bulk_cap])
             )
 
         if sub == 1:
@@ -2614,6 +2620,8 @@ class CpnetGitService:
             return bytes([GIT_OK, flags]) + chunk
 
         if sub == 2:
+            if self.require_crypto:
+                return bytes([GIT_ERR_AUTH])
             self._pending_bulk = ("get", sid)
             return bytes([GIT_OK])
 
