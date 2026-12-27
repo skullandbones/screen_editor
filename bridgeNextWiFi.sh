@@ -20,6 +20,7 @@ ENABLE_GIT=0
 ENABLE_SHELL=0
 GIT_ROOT=""
 GIT_SESSION_TTL=""
+GIT_MACHINE="NEXT"
 SHELL_USER=""
 SHELL_AUTH_FILE=""
 SHELL_HISTFILE=""
@@ -42,6 +43,9 @@ Options:
   --enable-git        Enable authenticated CP/NET-GIT service (GITNEXT.COM)
   --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
   --git-session-ttl S Idle seconds for GITNEXT session cache (default: 1800)
+  --machine NAME      Machine tag for CP/NET-GIT filtering (default: NEXT;
+                      use ANY to disable filtering)
+  --git-machine NAME  Alias for --machine
   --enable-shell      Enable authenticated CP/NET-TERM remote shell
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
   --shell-auth-file F 0600 scrypt/SHA-256 auth file (default: PAM)
@@ -83,6 +87,18 @@ while [[ $# -gt 0 ]]; do
         --git-session-ttl)
             GIT_SESSION_TTL="$2"
             shift 2
+            ;;
+        --machine|--git-machine)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: $1 requires a machine name." >&2
+                exit 2
+            fi
+            GIT_MACHINE="$2"
+            shift 2
+            ;;
+        --machine=*|--git-machine=*)
+            GIT_MACHINE="${1#*=}"
+            shift
             ;;
         --enable-shell)
             ENABLE_SHELL=1
@@ -137,6 +153,9 @@ if [[ ${ENABLE_GIT} -eq 1 ]]; then
     fi
     if [[ -n "${GIT_SESSION_TTL}" ]]; then
         CMD+=(--git-session-ttl "${GIT_SESSION_TTL}")
+    fi
+    if [[ -n "${GIT_MACHINE}" ]]; then
+        CMD+=(--git-machine "${GIT_MACHINE}")
     fi
 fi
 if [[ ${ENABLE_SHELL} -eq 1 ]]; then

@@ -21,6 +21,7 @@ ENABLE_GIT=0
 VERBOSE=0
 GIT_ROOT=""
 GIT_SESSION_TTL=""
+GIT_MACHINE="RC2014"
 SHELL_USER=""
 SHELL_AUTH_FILE=""
 SHELL_HISTFILE=""
@@ -57,6 +58,9 @@ Options:
                       (automatically binds bridge to 127.0.0.1)
   --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
   --git-session-ttl S Idle seconds for GIT.COM session cache (default: 1800)
+  --machine NAME      Machine tag for CP/NET-GIT filtering (default: RC2014;
+                      use ANY to disable filtering)
+  --git-machine NAME  Alias for --machine
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
   --shell-auth-file F 0600 scrypt/SHA-256 auth file for TERM/GIT (default: PAM)
   --shell-histfile F  Isolated history file for TERM.PRL
@@ -117,6 +121,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --git-session-ttl=*)
             GIT_SESSION_TTL="${1#*=}"
+            shift
+            ;;
+        --machine|--git-machine)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: $1 requires a machine name." >&2
+                exit 1
+            fi
+            GIT_MACHINE="$2"
+            shift 2
+            ;;
+        --machine=*|--git-machine=*)
+            GIT_MACHINE="${1#*=}"
             shift
             ;;
         --shell-user)
@@ -353,8 +369,12 @@ if [[ "${ENABLE_GIT}" -eq 1 ]]; then
     if [[ -n "${GIT_SESSION_TTL}" ]]; then
         CPNET_EXTRA_ARGS+=(--git-session-ttl "${GIT_SESSION_TTL}")
     fi
+    if [[ -n "${GIT_MACHINE}" ]]; then
+        CPNET_EXTRA_ARGS+=(--git-machine "${GIT_MACHINE}")
+    fi
     echo "[*] CP/NET-GIT      : ENABLED (bridge bound to 127.0.0.1)"
     echo "[*] CP/NET-GIT Root : ${GIT_ROOT}"
+    echo "[*] CP/NET-GIT Mach : ${GIT_MACHINE:-ANY}"
 fi
 if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     if [[ -n "${SHELL_USER}" ]]; then

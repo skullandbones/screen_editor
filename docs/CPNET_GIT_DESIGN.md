@@ -182,6 +182,22 @@ Supported keys per `[TAG]` section:
   (default: `64`; `0` disables size filtering).
 - `CLONE_MODE=MAP|CONVERT`: Informational record of how the repository was
   cloned (omitted for `GIT INIT` repos).
+- `ALLOW_TOOLS=0|1`: Permits syncing protected CP/M workspace binaries
+  (`SE.COM`, `GIT.COM`, `PLUGIN.CFG`) when invoked with `--TOOLS` (default:
+  `0`; always enabled for `[CPMTOOLS]`).
+- `NO_DIRS=0|1`: Restricts sync eligibility under `SUBDIR` (or repo root) to
+  top-level files only, ignoring subdirectories (default: `0`).
+- `MACHINES=<M1,M2,...>|ANY` (alias `MACHINE=`): Comma- or space-separated list
+  of uppercase machine tags (e.g. `NEXT`, `SC131`, `RC2014`, `SC131,NEXT`, or
+  `ANY`) declaring which CP/M targets may see this repository. When the Linux
+  host bridge supplies `--git-machine <NAME>` (defaulted automatically to
+  `NEXT` in `bridgeNextWiFi.sh`, `SC131` in `bridgeSC131.sh`, and `RC2014` in
+  `bridgeRC2014.sh`, overrideable with `--machine <NAME>` or `--machine ANY`),
+  `discover_all_repos()` exposes only repositories matching that machine or
+  `ANY`, preventing false cross-machine filename collisions and foreign
+  `GIT TRACKED` entries across shared `--git-root` trees. Repositories created
+  via `GIT INIT` or `GIT CLONE` through a machine-identified bridge are
+  automatically stamped with `MACHINES=<NAME>`.
 - `DRIVE=<DU>|ANY` *(host-synthesized only, v1.3)*: Emitted in the CP/M hybrid
   `CONFIG.GIT` from per-worktree `<git-dir>/cpnet_bind.json` (never stored
   inside tracked Git files; see Section 3.4).
