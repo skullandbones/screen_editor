@@ -5019,8 +5019,8 @@ have been resolved and archived.
 - **Status**: Resolved / Fully Verified (0 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
   2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25, 2.3.26,
-  2.3.27, 2.3.28, 2.3.29, 2.3.30 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
-  Rejected).
+  2.3.27, 2.3.28, 2.3.29, 2.3.30, 2.3.31 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7,
+  2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -5509,6 +5509,33 @@ have been resolved and archived.
       reading the 32-bit size at `+7`, and fixed `SE_NEXT_NAT_DEPS` in
       `Makefile` (`ac52d24`). Verified directory listing, file load, edit,
       FAT SD write-back, and soft reset under real NextZXOS and hardware.
+  - [x] **Bug 2.3.31: `SE.NEX` Key Mapping Divergence From `SE_NEXT.COM`
+    (`BREAK`/`EDIT`/`DELETE`/Symbol Shift) & Missing Matrix Debounce
+    [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_keyboard.asm`;
+      `src/hal/next_cpm/hal_nextcpm_keyboard.asm`; `plugins/helpnext.asm`;
+      `docs/UI_UX_DESIGN.md` Section 10.4; `docs/KEYBINDINGS.md`;
+      `tests/test_bug_2_3_1.py`; `tests/test_se_nex_regression.py`.
+    - *Issue*: `KEY_TABLE_CAPS` and `KEY_TABLE_SYMBOL` in
+      `src/hal/next_native/hal_next_keyboard.asm` diverged from `SE_NEXT.COM`
+      (NextCPM BIOS + `HELPNEXT.OVL`): `BREAK` (`CS+Space`) emitted `Ctrl+C`
+      instead of `ESC` (`0x1B`); `EDIT` (`CS+1`) emitted `ESC` instead of
+      `Ctrl+W` (`0x17`); `DELETE` (`CS+0`) emitted `0x7F` (forward delete in
+      editor, backspace in prompts) instead of `Backspace` (`0x08`);
+      `EXTEND+DELETE` (`CS+SS+0`) fell through to `'_'` instead of `0x7F`
+      (forward delete / delete block); `Symbol Shift + C/X` emitted `Ctrl+C/X`
+      instead of `'?'`/`` '`' ``; `Symbol Shift + Q/W/E/I` emitted `Ctrl+Q/W/E`
+      and `Tab`; and direct port `$FE` scanning lacked press/release chord
+      settle debounce at 28 MHz.
+    - *Resolution*: Aligned `src/hal/next_native/hal_next_keyboard.asm`,
+      `docs/UI_UX_DESIGN.md`, `docs/KEYBINDINGS.md`, `tests/test_bug_2_3_1.py`,
+      and `tests/test_se_nex_regression.py` 1:1 with `SE_NEXT.COM` / NextCPM
+      BIOS: `BREAK=ESC`, `EDIT=Ctrl+W`, `DELETE=Backspace (0x08)`,
+      `EXTEND+DELETE=DEL (0x7F)`, `TRUE VIDEO=Tab`, `INV VIDEO=PgUp`,
+      `GRAPH=PgDn`, standard Symbol Shift punctuation (`?`, `` ` ``, unmapped
+      `SS+Q/W/E/I` ignored cleanly), and ~11 ms 28 MHz membrane settle
+      debounce (`HKG_DEBOUNCE_DELAY`). Verified live in ZEsarUX and under real
+      NextZXOS `.nexload SE.NEX`.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

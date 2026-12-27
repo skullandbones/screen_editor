@@ -2292,20 +2292,22 @@ or display notifications.
      key—or holding **`Caps Shift + Symbol Shift`** simultaneously on a 48K
      layout—acts as the universal **`Ctrl`** modifier for all ASCII control
      commands `Ctrl+A` (`0x01`) through `Ctrl+Z` (`0x1A`).
-   - Escape Key (`EDIT` = `ESC`):
+   - Escape Key (`BREAK` = `ESC`):
+     Pressing the dedicated **`BREAK`** key (or **`Caps Shift + Space`**)
+     generates `ESC` (`0x1B`), returning to the Splash Screen from the editor
+     or canceling active block selections and modal dialogs (matching NextCPM
+     BIOS and `HELPNEXT.OVL`).
+   - Close File Key (`EDIT` = `Ctrl+W`):
      Pressing the dedicated **`EDIT`** key (or **`Caps Shift + 1`**) generates
-     `ESC` (`0x1B`), returning to the Splash Screen from the editor or
-     canceling active block selections and modal dialogs.
-   - Copy / Break Key (`BREAK` = `Ctrl+C`):
-     Pressing **`BREAK`** (or **`Caps Shift + Space`**) generates `Ctrl+C`
-     (`0x03`), copying a marked block in the editor.
+     `Ctrl+W` (`0x17`), closing the active file to the Splash Screen (matching
+     NextCPM BIOS and `HELPNEXT.OVL`).
    - Tab Key (`TRUE VIDEO` / `EXTEND + I` = `Tab`):
-     Pressing the dedicated **`TRUE VIDEO`** key (`Caps Shift + 3`),
-     **`EXTEND + I`** (`Ctrl+I`), or **`Symbol Shift + I`** (in native mode)
-     generates `Tab` (`0x09`). Under NextCPM (`SE_NEXT.COM`), the BIOS emits
-     `0x13` for `TRUE VIDEO`; `HAL_KEYBOARD_TRANSLATE` checks ULA Row 1
-     (`port 0xFDFE`, bit 1 = `'S'`) to translate `TRUE VIDEO` into `Tab`
-     (`0x09`) while preserving **`EXTEND + S`** (`Ctrl+S` Save File).
+     Pressing the dedicated **`TRUE VIDEO`** key (`Caps Shift + 3`) or
+     **`EXTEND + I`** (`Ctrl+I`) generates `Tab` (`0x09`). Under NextCPM
+     (`SE_NEXT.COM`), the BIOS emits `0x13` for `TRUE VIDEO`;
+     `HAL_KEYBOARD_TRANSLATE` checks ULA Row 1 (`port 0xFDFE`, bit 1 = `'S'`)
+     to translate `TRUE VIDEO` into `Tab` (`0x09`) while preserving
+     **`EXTEND + S`** (`Ctrl+S` Save File).
    - Page Up & Page Down Keys (`INV VIDEO` = `PgUp`, `GRAPH` = `PgDn`):
      Pressing the dedicated **`INV VIDEO`** key (`Caps Shift + 4`) or
      **`EXTEND + U`** (`Ctrl+U`) performs **Page Up** (`0x15`). Pressing the
@@ -2313,12 +2315,15 @@ or display notifications.
      (`Ctrl+V`) performs **Page Down** (`0x16`). Original **`EXTEND + T`**
      (`Ctrl+T` Top of File), **`EXTEND + G`** (`Ctrl+G` Bottom of File),
      **`EXTEND + U`**, and **`EXTEND + V`** mappings remain intact.
-   - Backspace vs. Forward Delete (`DELETE` vs. `EXTEND + D`):
-     Pressing the dedicated **`DELETE`** key (or **`Caps Shift + 0`**) deletes
-     the character to the left of the cursor (`Backspace` / `0x08` in NextCPM)
-     or under the cursor. Pressing **`EXTEND + H`** (`Ctrl+H`) always performs
-     backward deletion (`Backspace`), and pressing **`EXTEND + D`** (`Ctrl+D`)
-     always performs forward character deletion or marked block deletion.
+   - Backspace vs. Forward Delete (`DELETE` vs. `EXTEND + DELETE` / `EXTEND+D`):
+     Pressing the dedicated **`DELETE`** key (or **`Caps Shift + 0`**)
+     generates `Backspace` (`0x08`), deleting the character to the left of the
+     cursor and joining lines at column 0 in both `SE_NEXT.COM` and `SE.NEX`.
+     Pressing **`EXTEND + DELETE`** (`CS + SS + 0`) generates `DEL` (`0x7F`),
+     deleting the character under the cursor (forward delete) or deleting a
+     marked block. Pressing **`EXTEND + H`** (`Ctrl+H`) also performs backward
+     deletion (`0x08`), and **`EXTEND + D`** (`Ctrl+D`) performs forward
+     character or marked block deletion.
    - Directional Cursor Keys & Hardware ULA Matrix Disambiguation:
      The ZX Spectrum Next provides dedicated **`Up`**, **`Down`**, **`Left`**,
      and **`Right`** arrow keys (mapped in the ULA matrix to `Caps Shift` +
@@ -2333,12 +2338,11 @@ or display notifications.
      input is decoded as an ANSI arrow escape sequence (`\x1b[A`..`\x1b[D`); if
      the letter key is physically held with `EXTEND`, the editor command
      executes normally.
-   - Native Target `Symbol Shift` Shortcuts (`SE.NEX` / `.se`):
-     In the standalone Next native targets (`SE.NEX` and `.se`), `Symbol Shift`
-     also provides single-modifier shortcuts for common control keys:
-     `Symbol Shift + Q` (`Ctrl+Q`), `Symbol Shift + W` (`Ctrl+W`),
-     `Symbol Shift + E` (`Ctrl+E`), `Symbol Shift + X` (`Ctrl+X`),
-     `Symbol Shift + C` (`Ctrl+C`), and `Symbol Shift + I` (`Tab`).
+   - Standard `Symbol Shift` Punctuation (`SE.NEX` / `.se` & `SE_NEXT.COM`):
+     Both Next profiles keep standard ZX Spectrum Next `Symbol Shift` legends
+     (including `Symbol Shift + C` = `'?'` and `Symbol Shift + X` = `` '`' ``)
+     without conflicting `Ctrl` shortcuts; all `Ctrl+A..Z` commands use
+     `EXTEND + <Key>` (`Caps Shift + Symbol Shift + <Key>`).
    - External PS/2 Keyboard Support:
      When an external PS/2 keyboard is attached to the ZX Spectrum Next,
      standard `Ctrl+<Key>`, `Esc`, `Tab`, `Backspace`, `Delete`, and arrow
@@ -2354,16 +2358,16 @@ or display notifications.
    | `Right Arrow`   | `Right` (`Caps Shift + 8`)         | Cursor Right 1 col|
    | `PgUp` (`^U`)   | `INV VIDEO` (`CS+4`) / `EXTEND+U`  | Page Up           |
    | `PgDn` (`^V`)   | `GRAPH` (`CS+9`) / `EXTEND+V`      | Page Down         |
-   | `ESC`           | `EDIT` (`Caps Shift + 1`)          | Splash / Cancel   |
+   | `ESC`           | `BREAK` (`Caps Shift + Space`)     | Splash / Cancel   |
    | `Enter`         | `Enter`                            | New line / Confirm|
    | `Backspace`     | `DELETE` (`Caps Shift + 0`) / `^H` | Delete char left  |
-   | `Delete` (`^D`) | `EXTEND + D` (`CS + SS + D`)       | Delete char/block |
+   | `Delete` (`^D`) | `EXTEND+DELETE` / `EXTEND+D`       | Delete char/block |
    | `Tab` (`^I`)    | `TRUE VIDEO` (`CS+3`) / `EXTEND+I` | Insert tab spaces |
    | `Ctrl+A` (`Home`)| `EXTEND + A` (`CS + SS + A`)      | Start of line     |
    | `Ctrl+B`        | `EXTEND + B` (`CS + SS + B`)       | Toggle block mode |
-   | `Ctrl+C`        | `BREAK` (`CS + Space`) / `EXT + C` | Copy marked block |
+   | `Ctrl+C`        | `EXTEND + C` (`CS + SS + C`)       | Copy marked block |
    | `Ctrl+D`        | `EXTEND + D` (`CS + SS + D`)       | Delete char/block |
-   | `Ctrl+E` (`End`)| `EXTEND + E` (`Sym Shift + E`)     | End of line (End) |
+   | `Ctrl+E` (`End`)| `EXTEND + E` (`CS + SS + E`)       | End of line (End) |
    | `Ctrl+F`        | `EXTEND + F` (`CS + SS + F`)       | Find text modal   |
    | `Ctrl+G`        | `EXTEND + G` (`CS + SS + G`)       | Bottom of file    |
    | `Ctrl+H`        | `EXTEND + H` (`CS + SS + H`)       | Backspace left    |
@@ -2373,14 +2377,14 @@ or display notifications.
    | `Ctrl+N`        | `EXTEND + N` (`CS + SS + N`)       | Find next match   |
    | `Ctrl+O`        | `EXTEND + O` (`CS + SS + O`)       | Open file browser |
    | `Ctrl+P`        | `EXTEND + P` (`CS + SS + P`)       | Plugin palette    |
-   | `Ctrl+Q`        | `EXTEND + Q` (`Sym Shift + Q`)     | Safe exit to OS   |
+   | `Ctrl+Q`        | `EXTEND + Q` (`CS + SS + Q`)       | Safe exit to OS   |
    | `Ctrl+R`        | `EXTEND + R` (`CS + SS + R`)       | Search & Replace  |
    | `Ctrl+S`        | `EXTEND + S` (`CS + SS + S`)       | Save file to disk |
    | `Ctrl+T`        | `EXTEND + T` (`CS + SS + T`)       | Top of file (Row0)|
    | `Ctrl+U` (`PgUp`)| `INV VIDEO` (`CS+4`) / `EXTEND+U` | Page Up           |
    | `Ctrl+V` (`PgDn`)| `GRAPH` (`CS+9`) / `EXTEND+V`     | Page Down         |
-   | `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
-   | `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
+   | `Ctrl+W`        | `EDIT` (`CS+1`) / `EXTEND + W`     | Close to splash   |
+   | `Ctrl+X`        | `EXTEND + X` (`CS + SS + X`)       | Move marked block |
    | `Ctrl+Y`        | (None / Ignored)                   | Ignored (No-op)   |
    | `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
 
@@ -3669,8 +3673,9 @@ and its target profiles.
 
 4. Notes for Other Profiles:
    - On the ZX Spectrum Next (`HELPNEXT.OVL`), keybinding descriptions adapt to
-     Next hardware key combos (`EDIT` for `ESC`, `TRUE VIDEO` for `Tab`,
-     `INV VIDEO` for `PgUp`, `GRAPH` for `PgDn`, and `DELETE` for Backspace).
+     Next hardware key combos (`BREAK` for `ESC`, `EDIT` for `Ctrl+W`,
+     `TRUE VIDEO` for `Tab`, `INV VIDEO` for `PgUp`, `GRAPH` for `PgDn`, and
+     `DELETE` for Backspace).
    - On Linux native ports (`se-linux`, `se-py`, `se-rs`), `Quit to CP/M`
      adapts to `Quit to shell` or `Quit to OS`.
 
