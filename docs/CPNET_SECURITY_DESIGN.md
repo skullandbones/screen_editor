@@ -365,11 +365,13 @@ WiFi, all CP/NET traffic is wrapped end-to-end in **CP/NET-SEC v2.0**:
      integrity + replay protection.
 3. **Shared Volatile `"GIT2"` Session Cache (`CCP_BASE - 64`)**:
    - `NEXTWIFI.COM` (`tools/next_wifi/nextwifi.asm`) reads `WIFI.CFG` (`HOST=`,
-     `PORT=7005`, `BAUD=115200`, optional `PSK=<64-hex>`), drives ESP-01 AT
-     commands (`PROBE`, `JOIN`, `CONNECT`, `STATUS`, `CLOSE`), executes the
-     X25519 key exchange + TOFU Host ID display + `srv_proof` verification once,
-     and persists the 64-byte `"GIT2"` record (with `flags bit 1 = WIFI_ACTIVE`
-     and byte 62 = server `DID`).
+     `PORT=7005`, `BAUD=9600..921600` with volatile `AT+UART_CUR` switching and
+     `460800` recommended high-speed rate, optional `PSK=<64-hex>`), drives
+     ESP-01 AT commands (`PROBE`, `JOIN`, `CONNECT [host [port [baud]]]`,
+     `STATUS`, `CLOSE`), executes the X25519 key exchange + TOFU Host ID
+     display + `srv_proof` verification once, and persists the 64-byte `"GIT2"`
+     record (with `flags bit 1 = WIFI_ACTIVE` and byte 62 = server `DID`).
+     `NEXTWIFI CLOSE` restores volatile `115200` bps cleanly.
    - **`CPNETW.COM`** (`tools/next_wifi/cpnetw.asm`, symmetric-only
      `CRYPTO_NO_X25519`), **`GITNEXT.COM`** (`tools/git_cpm/git.asm` built with
      `-DTARGET_NEXT_CPM`), and **`CPNETW.PRL`** (`plugins/cpnetw.asm`, 8 KB

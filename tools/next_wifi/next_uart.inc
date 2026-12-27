@@ -64,11 +64,16 @@ FNC_EXT_LISTDIR	EQU	83H
 
 FNC_SEC_BDOS	EQU	30H
 
+BAUD_230400	EQU	80H
+BAUD_460800	EQU	81H
+BAUD_921600	EQU	82H
+
 	IFNDEF	NW_MINIMAL
 ;------------------------------------------------------------------------------
 ; NEXT_UART_INIT: Select ESP-01 UART, configure 8N1 & prescaler
-; Input: A = baud divisor multiplier (1=115200, 2=57600, 3=38400, 6=19200,
-;            12=9600; 0 defaults to 1 = 115200 bps)
+; Input: A = baud selector:
+;            0 or 1 = 115200, 2 = 57600, 3 = 38400, 6 = 19200, 12 = 9600
+;            80H = 230400, 81H = 460800, 82H = 921600 bps
 ;------------------------------------------------------------------------------
 NEXT_UART_INIT:
 	OR	A
@@ -84,13 +89,20 @@ NUI_MUL_OK:
 	LD	BC,NEXT_UART_FRM
 	LD	A,18H
 	OUT	(C),A
-	; Read NextReg $11 (video timing 0..7) for accurate 115200 prescaler
+	; Read NextReg $11 (video timing 0..7) for accurate baud prescaler
 	LD	BC,NEXTREG_SEL
 	LD	A,11H
 	OUT	(C),A
 	LD	BC,NEXTREG_DAT
 	IN	A,(C)
 	AND	07H
+	LD	E,A			; E = video timing index (0..7)
+	POP	AF
+	BIT	7,A
+	JR	NZ,NUI_FAST
+	; Slow/standard divisor: DE = NEXT_PRESCALE_TBL[timing], HL = DE * A
+	PUSH	AF
+	LD	A,E
 	ADD	A,A
 	LD	E,A
 	LD	D,0
@@ -105,6 +117,21 @@ NUI_MUL_OK:
 NUI_MUL_LP:
 	ADD	HL,DE
 	DJNZ	NUI_MUL_LP
+	JR	NUI_PROG
+NUI_FAST:
+	; High-baud exact table: index = ((A & 03H) * 8) + timing
+	AND	03H
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,E
+	LD	E,A
+	LD	D,0
+	LD	HL,NEXT_FAST_PRESC_TBL
+	ADD	HL,DE
+	LD	L,(HL)
+	LD	H,0
+NUI_PROG:
 	; Program 14-bit prescaler to $143B
 	LD	BC,NEXT_UART_RX
 	LD	A,L
@@ -122,6 +149,15 @@ NUI_MUL_LP:
 ; VGA6=286, HDMI(27M)=234.
 NEXT_PRESCALE_TBL:
 	DW	243, 248, 256, 260, 269, 278, 286, 234
+
+; Exact high-baud prescalers (8 bytes per rate, NextReg $11 timings 0..7):
+;   +0..7  : 230,400 bps (<0.4% error across all 8 timings)
+;   +8..15 : 460,800 bps (<0.7% error across all 8 timings)
+;   +16..23: 921,600 bps (<1.4% error across all 8 timings)
+NEXT_FAST_PRESC_TBL:
+	DB	122, 124, 128, 130, 135, 139, 143, 117
+	DB	 61,  62,  64,  65,  67,  69,  72,  59
+	DB	 30,  31,  32,  33,  34,  35,  36,  29
 	ENDIF				; !NW_MINIMAL
 
 ;------------------------------------------------------------------------------

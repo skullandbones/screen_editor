@@ -16,7 +16,7 @@
 ; Optional Configuration File (WIFI.CFG on default drive, key=value lines):
 ;   HOST=192.168.1.50
 ;   PORT=7005
-;   BAUD=115200          (115200, 57600, 38400, 19200, or 9600)
+;   BAUD=460800          (9600..115200, 230400, 460800, or 921600)
 ;   PSK=<64-hex-chars>   (optional 32-byte mutual-auth Pre-Shared Key)
 ;==============================================================================
 
@@ -106,11 +106,9 @@ EXIT_CPM:
 ;------------------------------------------------------------------------------
 DO_PROBE:
 	CALL	LOAD_WIFI_CFG
-	LD	A,(CFG_BAUD_DIV)
-	CALL	NEXT_UART_INIT
 	LD	DE,MSG_PROBING
 	CALL	PRINT_Z
-	CALL	ESP_ENSURE_AT
+	CALL	ESP_SETUP_BAUD
 	JR	C,DP_NO_ESP
 	LD	HL,AT_CMD_GMR
 	CALL	ESP_SEND_SHOW
@@ -143,9 +141,7 @@ DO_JOIN:
 	LD	B,63
 	CALL	READ_TOKEN_RAW
 
-	LD	A,(CFG_BAUD_DIV)
-	CALL	NEXT_UART_INIT
-	CALL	ESP_ENSURE_AT
+	CALL	ESP_SETUP_BAUD
 	JR	C,DP_NO_ESP
 	LD	DE,MSG_JOINING
 	CALL	PRINT_Z
@@ -187,7 +183,7 @@ DJ_USAGE:
 ;------------------------------------------------------------------------------
 DO_CONNECT:
 	CALL	LOAD_WIFI_CFG
-	; Optional CLI overrides: NEXTWIFI CONNECT [host [port]]
+	; Optional CLI overrides: NEXTWIFI CONNECT [host [port [baud]]]
 	LD	HL,(CMD_REST_PTR)
 	CALL	SKIP_SPACES
 	LD	A,(HL)
@@ -203,6 +199,14 @@ DO_CONNECT:
 	LD	DE,CFG_PORT
 	LD	B,7
 	CALL	READ_TOKEN_RAW
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	Z,DC_CHK_HOST
+	LD	DE,ARG1_BUF
+	LD	B,10
+	CALL	READ_TOKEN_RAW
+	CALL	PARSE_BAUD_DIV
 DC_CHK_HOST:
 	LD	A,(CFG_HOST)
 	OR	A
@@ -214,8 +218,13 @@ DC_CHK_HOST:
 DC_HAVE_HOST:
 	; Wipe any prior cached session before dialing new tunnel
 	CALL	NW_WIPE_SESSION
-	LD	A,(CFG_BAUD_DIV)
-	CALL	NEXT_UART_INIT
+	CALL	ESP_SETUP_BAUD
+	JR	NC,DC_ESP_OK
+	LD	DE,MSG_ERR_ESP
+	CALL	PRINT_Z
+	JP	EXIT_CPM
+
+DC_ESP_OK:
 	LD	DE,MSG_DIALING
 	CALL	PRINT_Z
 	LD	DE,CFG_HOST
@@ -224,16 +233,17 @@ DC_HAVE_HOST:
 	CALL	PUT_CHAR
 	LD	DE,CFG_PORT
 	CALL	PRINT_Z
-	CALL	PRINT_CRLF
-
-	CALL	ESP_ENSURE_AT
-	JR	NC,DC_ESP_OK
-	LD	DE,MSG_ERR_ESP
+	LD	DE,MSG_AT_BAUD
 	CALL	PRINT_Z
-	JP	EXIT_CPM
-
-DC_ESP_OK:
+	LD	DE,CFG_BAUD_STR
+	CALL	PRINT_Z
+	LD	DE,MSG_BPS_END
+	CALL	PRINT_Z
 	LD	HL,AT_CMD_ATE0
+	CALL	ESP_CMD_OK
+	LD	HL,AT_CMD_CIPMODE0
+	CALL	ESP_CMD_OK
+	LD	HL,AT_CMD_CIPCLOSE
 	CALL	ESP_CMD_OK
 	LD	HL,AT_CMD_CIPMUX0
 	CALL	ESP_CMD_OK
@@ -368,6 +378,13 @@ DCL_SKIP_LO:
 	CALL	ESP_CMD_OK
 	LD	HL,AT_CMD_CIPCLOSE
 	CALL	ESP_CMD_OK
+	; Restore ESP-01 and Next UART to volatile 115200 default for NextZXOS
+	LD	HL,AT_CMD_UART115
+	CALL	ESP_CMD_OK
+	LD	DE,100
+	CALL	NEXT_UART_DELAY_MS
+	LD	A,1
+	CALL	NEXT_UART_INIT
 	LD	DE,MSG_CLOSED
 	CALL	PRINT_Z
 	JP	EXIT_CPM
@@ -502,6 +519,137 @@ DSK_FAIL:
 	RET
 
 ;------------------------------------------------------------------------------
+; ESP_PROBE_QUICK: Init Next UART to baud A, flush line, check AT -> OK (no +++)
+; Output: CY=0 ESP replied OK, CY=1 no response
+;------------------------------------------------------------------------------
+ESP_PROBE_QUICK:
+	CALL	NEXT_UART_INIT
+	LD	HL,AT_CRLF_ONLY
+	CALL	ESP_SEND_STR
+	LD	DE,30
+	CALL	NEXT_UART_DELAY_MS
+	CALL	NEXT_UART_DRAIN_RX
+	LD	A,2
+	LD	(CFG_TIMEOUT_S),A
+	LD	HL,AT_CMD_AT
+	JP	ESP_CMD_OK
+
+;------------------------------------------------------------------------------
+; ESP_SETUP_BAUD: Synchronize Next UART + ESP-01 to CFG_BAUD_DIV / CFG_BAUD_STR
+; Uses volatile AT+UART_CUR=<baud>,8,1,0,0 (never modifies ESP-01 flash!).
+; Pass 1: Fast AT probe at target baud, then 115200 (no +++ delay).
+; Pass 2: Recovery scan with +++ transparent escape across standard rates.
+; Output: CY=0 ESP responding at active baud, CY=1 ESP unresponsive
+;------------------------------------------------------------------------------
+ESP_SETUP_BAUD:
+	; Pass 1a: Fast AT probe at target baud
+	LD	A,(CFG_BAUD_DIV)
+	CALL	ESP_PROBE_QUICK
+	RET	NC
+	; Pass 1b: Fast AT probe at 115200 (common fresh-boot default)
+	LD	A,(CFG_BAUD_DIV)
+	CP	1
+	JR	Z,ESB_PASS2
+	LD	A,1
+	CALL	ESP_PROBE_QUICK
+	JR	C,ESB_PASS2
+	LD	A,1
+	LD	(ESP_OLD_BAUD),A
+	JR	ESB_SWITCH_TO_CFG
+ESB_PASS2:
+	; Pass 2a: Escape transparent mode (+++) at target baud
+	LD	A,(CFG_BAUD_DIV)
+	CALL	NEXT_UART_INIT
+	CALL	ESP_ENSURE_AT
+	RET	NC
+	; Pass 2b: Scan standard rates (115200/460800/230400/921600) w/ +++
+	LD	HL,ESP_SCAN_BAUDS
+ESB_SCAN_LP:
+	LD	A,(HL)
+	OR	A
+	JP	Z,ESB_FAIL
+	INC	HL
+	LD	B,A
+	LD	A,(CFG_BAUD_DIV)
+	CP	B
+	JR	Z,ESB_SCAN_LP
+	PUSH	HL
+	PUSH	BC
+	LD	A,B
+	CALL	NEXT_UART_INIT
+	LD	HL,AT_CRLF_ONLY
+	CALL	ESP_SEND_STR
+	LD	DE,30
+	CALL	NEXT_UART_DELAY_MS
+	CALL	ESP_ENSURE_AT
+	POP	BC
+	POP	HL
+	JR	C,ESB_SCAN_LP
+	LD	A,B
+	LD	(ESP_OLD_BAUD),A
+ESB_SWITCH_TO_CFG:
+	; Switch ESP-01 volatile UART rate via AT+UART_CUR=<baud>,8,1,0,0
+	LD	DE,MSG_SW_BAUD
+	CALL	PRINT_Z
+	LD	DE,CFG_BAUD_STR
+	CALL	PRINT_Z
+	LD	DE,MSG_BPS_END
+	CALL	PRINT_Z
+	LD	DE,AT_WORK_BUF
+	LD	HL,AT_PFX_UART
+	CALL	COPY_Z_TO_DE
+	LD	HL,CFG_BAUD_STR
+	CALL	COPY_Z_TO_DE
+	LD	HL,AT_SFX_UART
+	CALL	COPY_Z_TO_DE
+	LD	A,3
+	LD	(CFG_TIMEOUT_S),A
+	LD	HL,AT_WORK_BUF
+	CALL	ESP_CMD_OK
+	JR	NC,ESB_SWITCH_NX
+	; Distinguish explicit ERROR/FAIL from early-switch timeout
+	LD	HL,AT_RESP_BUF
+	LD	DE,STR_AT_ERR
+	CALL	FIND_SUBSTR
+	JR	Z,ESB_REJECTED
+	LD	HL,AT_RESP_BUF
+	LD	DE,STR_AT_FAIL
+	CALL	FIND_SUBSTR
+	JR	Z,ESB_REJECTED
+ESB_SWITCH_NX:
+	LD	DE,100
+	CALL	NEXT_UART_DELAY_MS
+	LD	A,(CFG_BAUD_DIV)
+	CALL	ESP_PROBE_QUICK
+	RET	NC
+	; New baud failed to lock -> check if ESP remained at 115200
+	LD	A,(ESP_OLD_BAUD)
+	CP	1
+	JR	NZ,ESB_LOCK_ERR
+	CALL	ESP_PROBE_QUICK
+	JR	C,ESB_LOCK_ERR
+ESB_REJECTED:
+	LD	A,(ESP_OLD_BAUD)
+	CP	1
+	JR	NZ,ESB_LOCK_ERR
+	LD	DE,MSG_BAUD_FB
+	CALL	PRINT_Z
+	LD	A,1
+	LD	(CFG_BAUD_DIV),A
+	LD	HL,DEF_BAUD_STR
+	LD	DE,CFG_BAUD_STR
+	LD	BC,7
+	LDIR
+	OR	A
+	RET
+ESB_LOCK_ERR:
+	LD	DE,MSG_BAUD_ERR
+	CALL	PRINT_Z
+ESB_FAIL:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
 ; ESP-01 AT Command Helpers
 ;------------------------------------------------------------------------------
 ESP_ENSURE_AT:
@@ -542,6 +690,8 @@ ESP_CMD_OK:
 	CALL	ESP_SEND_STR
 	RET	C
 	LD	DE,AT_RESP_BUF
+	XOR	A
+	LD	(DE),A
 	LD	BC,250
 ECO_RD:
 	CALL	NEXT_UART_RX_BYTE
@@ -620,6 +770,10 @@ LOAD_WIFI_CFG:
 	LD	(CFG_HAS_PSK),A
 	LD	A,1
 	LD	(CFG_BAUD_DIV),A
+	LD	HL,DEF_BAUD_STR
+	LD	DE,CFG_BAUD_STR
+	LD	BC,7
+	LDIR
 	LD	HL,DEF_PORT_STR
 	LD	DE,CFG_PORT
 	LD	BC,5
@@ -769,37 +923,66 @@ LWC_SKIP_CH:
 	JP	LWC_LINE
 
 PARSE_BAUD_DIV:
+	; Match ARG1_BUF against supported baud rates (9600..921600)
+	LD	HL,ARG1_BUF
+	LD	DE,STR_B921600
+	CALL	STR_EQ
+	JR	NZ,PBD_460
+	LD	A,BAUD_921600
+	JR	PBD_SET
+PBD_460:
+	LD	HL,ARG1_BUF
+	LD	DE,STR_B460800
+	CALL	STR_EQ
+	JR	NZ,PBD_230
+	LD	A,BAUD_460800
+	JR	PBD_SET
+PBD_230:
+	LD	HL,ARG1_BUF
+	LD	DE,STR_B230400
+	CALL	STR_EQ
+	JR	NZ,PBD_115
+	LD	A,BAUD_230400
+	JR	PBD_SET
+PBD_115:
+	LD	HL,ARG1_BUF
+	LD	DE,DEF_BAUD_STR
+	CALL	STR_EQ
+	JR	NZ,PBD_57
+	LD	A,1
+	JR	PBD_SET
+PBD_57:
 	LD	HL,ARG1_BUF
 	LD	DE,STR_B57600
 	CALL	STR_EQ
 	JR	NZ,PBD_38
 	LD	A,2
-	LD	(CFG_BAUD_DIV),A
-	RET
+	JR	PBD_SET
 PBD_38:
 	LD	HL,ARG1_BUF
 	LD	DE,STR_B38400
 	CALL	STR_EQ
 	JR	NZ,PBD_19
 	LD	A,3
-	LD	(CFG_BAUD_DIV),A
-	RET
+	JR	PBD_SET
 PBD_19:
 	LD	HL,ARG1_BUF
 	LD	DE,STR_B19200
 	CALL	STR_EQ
 	JR	NZ,PBD_96
 	LD	A,6
-	LD	(CFG_BAUD_DIV),A
-	RET
+	JR	PBD_SET
 PBD_96:
 	LD	HL,ARG1_BUF
 	LD	DE,STR_B9600
 	CALL	STR_EQ
 	RET	NZ
 	LD	A,12
+PBD_SET:
 	LD	(CFG_BAUD_DIV),A
-	RET
+	LD	HL,ARG1_BUF
+	LD	DE,CFG_BAUD_STR
+	JP	COPY_Z_TO_DE
 
 PARSE_PSK_HEX:
 	; Parse 64 hex digits from ARG2_BUF -> 32 bytes in CFG_PSK_BIN
@@ -1046,6 +1229,7 @@ CFG_SERVER_ID:	DB	00H
 CFG_CLIENT_ID:	DB	0FFH
 CFG_TIMEOUT_S:	DB	4
 CFG_BAUD_DIV:	DB	1
+ESP_OLD_BAUD:	DB	1
 CFG_HAS_PSK:	DB	0
 SESS_ID:	DB	0
 SEC_CACHE_FLAGS: DB	0
@@ -1057,6 +1241,7 @@ CFG_FCB:
 	DS	20,0
 
 DEF_PORT_STR:	DB	"7005",0
+DEF_BAUD_STR:	DB	"115200",0
 KW_CONNECT:	DB	"CONNECT",0
 KW_STATUS:	DB	"STATUS",0
 KW_CLOSE:	DB	"CLOSE",0
@@ -1066,10 +1251,14 @@ KEY_HOST:	DB	"HOST",0
 KEY_PORT:	DB	"PORT",0
 KEY_BAUD:	DB	"BAUD",0
 KEY_PSK:	DB	"PSK",0
+STR_B921600:	DB	"921600",0
+STR_B460800:	DB	"460800",0
+STR_B230400:	DB	"230400",0
 STR_B57600:	DB	"57600",0
 STR_B38400:	DB	"38400",0
 STR_B19200:	DB	"19200",0
 STR_B9600:	DB	"9600",0
+ESP_SCAN_BAUDS:	DB	1, BAUD_460800, BAUD_230400, BAUD_921600, 0
 
 AT_CMD_AT:	DB	"AT",13,10,0
 AT_CMD_ATE0:	DB	"ATE0",13,10,0
@@ -1081,6 +1270,9 @@ AT_CMD_CIPMODE1: DB	"AT+CIPMODE=1",13,10,0
 AT_CMD_CIPMODE0: DB	"AT+CIPMODE=0",13,10,0
 AT_CMD_CIPSEND:	DB	"AT+CIPSEND",13,10,0
 AT_CMD_CIPCLOSE: DB	"AT+CIPCLOSE",13,10,0
+AT_CMD_UART115:	DB	"AT+UART_CUR=115200,8,1,0,0",13,10,0
+AT_PFX_UART:	DB	"AT+UART_CUR=",0
+AT_SFX_UART:	DB	",8,1,0,0",13,10,0
 AT_CMD_PLUS3:	DB	"+++",0
 AT_PFX_CWJAP:	DB	"AT+CWJAP=",22H,0
 AT_MID_QUOTE:	DB	22H,",",22H,0
@@ -1093,16 +1285,21 @@ STR_AT_ERR:	DB	"ERROR",0
 STR_AT_FAIL:	DB	"FAIL",0
 
 MSG_USAGE:
-	DB	"NEXTWIFI v1.0 - NextCPM Encrypted CP/NET-SEC v2.0 WiFi",13,10
+	DB	"NEXTWIFI v1.1 - NextCPM Encrypted CP/NET-SEC v2.0 WiFi",13,10
 	DB	"Usage:",13,10
-	DB	"  NEXTWIFI PROBE                  Check ESP-01 & IP",13,10
-	DB	"  NEXTWIFI JOIN <ssid> <pass>     Join WiFi AP",13,10
-	DB	"  NEXTWIFI CONNECT [host [port]]  Open encrypted link",13,10
-	DB	"  NEXTWIFI STATUS                 Verify active link",13,10
-	DB	"  NEXTWIFI CLOSE                  Wipe keys & close",13,10
-	DB	"Optional WIFI.CFG: HOST=, PORT=7005, BAUD=115200, PSK=",13,10,0
+	DB	"  NEXTWIFI PROBE                     Check ESP-01 & IP",13,10
+	DB	"  NEXTWIFI JOIN <ssid> <pass>        Join WiFi AP",13,10
+	DB	"  NEXTWIFI CONNECT [host [pt [bd]]]  Open tunnel",13,10
+	DB	"  NEXTWIFI STATUS                    Verify active link",13,10
+	DB	"  NEXTWIFI CLOSE                     Wipe keys & close",13,10
+	DB	"WIFI.CFG: HOST=, PORT=7005, BAUD=9600..921600, PSK=",13,10,0
 MSG_PROBING:	DB	"[*] Probing ZX Spectrum Next ESP-01 UART...",13,10,0
 MSG_ERR_ESP:	DB	"[-] ESP-01 did not respond to AT.",13,10,0
+MSG_SW_BAUD:	DB	"[*] Switching ESP-01 UART to ",0
+MSG_AT_BAUD:	DB	" @ ",0
+MSG_BPS_END:	DB	" bps...",13,10,0
+MSG_BAUD_FB:	DB	"[!] ESP rejected AT+UART_CUR; using 115200.",13,10,0
+MSG_BAUD_ERR:	DB	"[-] UART lock failed at requested baud.",13,10,0
 MSG_JOINING:	DB	"[*] Associating ESP-01 to WiFi AP...",13,10,0
 MSG_JOIN_OK:	DB	"[+] WiFi association succeeded.",13,10,0
 MSG_JOIN_FAIL:	DB	"[-] WiFi association failed.",13,10,0
@@ -1133,7 +1330,8 @@ ARG1_BUF	EQU	TOK1_BUF + 16		; 64B
 ARG2_BUF	EQU	ARG1_BUF + 64		; 80B
 CFG_HOST	EQU	ARG2_BUF + 80		; 48B
 CFG_PORT	EQU	CFG_HOST + 48		; 8B
-CFG_PSK_BIN	EQU	CFG_PORT + 8		; 32B
+CFG_BAUD_STR	EQU	CFG_PORT + 8		; 12B
+CFG_PSK_BIN	EQU	CFG_BAUD_STR + 12	; 32B
 AUTH_TOKEN	EQU	CFG_PSK_BIN + 32	; 8B
 AT_WORK_BUF	EQU	AUTH_TOKEN + 8		; 160B
 AT_RESP_BUF	EQU	AT_WORK_BUF + 160	; 256B

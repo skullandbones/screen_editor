@@ -226,6 +226,33 @@ def step1_build_and_hygiene() -> bool:
                 flush=True,
             )
             return False
+        if rel == "NEXTWIFI.COM":
+            for marker in (b"AT+UART_CUR=", b"230400", b"460800", b"921600"):
+                if marker not in blob:
+                    print(
+                        f"[-] Step 1: NEXTWIFI.COM missing high-baud marker "
+                        f"{marker!r}.",
+                        flush=True,
+                    )
+                    return False
+            if b"AT+UART_DEF" in blob:
+                print(
+                    "[-] Step 1: NEXTWIFI.COM must not contain AT+UART_DEF.",
+                    flush=True,
+                )
+                return False
+            fast_tbl = bytes([
+                122, 124, 128, 130, 135, 139, 143, 117,
+                61, 62, 64, 65, 67, 69, 72, 59,
+                30, 31, 32, 33, 34, 35, 36, 29,
+            ])
+            if fast_tbl not in blob:
+                print(
+                    "[-] Step 1: NEXTWIFI.COM missing high-baud prescaler "
+                    "table.",
+                    flush=True,
+                )
+                return False
 
     print(
         "[+] Step 1: NEXTWIFI.COM, CPNETW.COM, GITNEXT.COM, and 8KB "
