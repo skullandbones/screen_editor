@@ -560,6 +560,56 @@ def run_test(mmc, port, rebuild=False, keep_shots=False):
         print("[+] Step 7: Traversal (lowdir/ -> ../ -> C:/) and direct open "
               "verified.", flush=True)
 
+        # Step 8: Open multi-chunk (>128B) C:/README.MD after dir listing to
+        # verify full load with zero LFN/chunk-buffer leakage (Bug 2.2.39).
+        print("[*] Step 8: Opening multi-chunk C:/README.MD (1,372 B) after "
+              "dir listing to verify no truncation or LFN leakage...",
+              flush=True)
+        emu.press_ctrl("o")
+        ok_re2, txt_re2 = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok_re2:
+            return fail_step(8, "Open browser failed before README.MD",
+                             txt_re2, emu)
+        for _ in range(3):
+            emu.press_backspace()
+        emu.type_line("C:")
+        ok_c2, txt_c2 = emu.wait_for(
+            ["DRIVE C:/", "README.MD"], 30, poll=3, abort_on=bdos_err
+        )
+        if not ok_c2:
+            return fail_step(8, "Failed listing C:/ before README.MD",
+                             txt_c2, emu)
+        emu.type_line("README.MD")
+        ok_rm1, txt_rm1 = emu.wait_for(
+            ["Official System Distribution", "|Title |Version|",
+             "Contributor Requests"],
+            30, poll=3, abort_on=bdos_err
+        )
+        if not ok_rm1:
+            return fail_step(
+                8, "C:/README.MD truncated or corrupted past 128B boundary",
+                txt_rm1, emu
+            )
+        if "MyProjectsDir" in txt_rm1 or "yond_23" in txt_rm1:
+            return fail_step(
+                8, "Dir listing LFN leaked into C:/README.MD buffer",
+                txt_rm1, emu
+            )
+        emu.press_ctrl("g")
+        ok_rm2, txt_rm2 = emu.wait_for(
+            ["Garry Lancaster", "SpecNext Ltd"],
+            25, poll=3, abort_on=bdos_err
+        )
+        if not ok_rm2:
+            return fail_step(
+                8, "C:/README.MD missing tail lines (SpecNext Ltd) at EOF",
+                txt_rm2, emu
+            )
+        print("[+] Step 8: Multi-chunk C:/README.MD loaded completely "
+              "(top through SpecNext Ltd) with zero LFN leakage.", flush=True)
+
         defects = []
         if not has_upper83:
             defects.append("uppercase 8.3 file UPPER83.TXT missing")

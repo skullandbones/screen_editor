@@ -4044,11 +4044,11 @@ have been resolved and archived.
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
 - **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
-  31 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+  32 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
   2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34,
-  2.2.35, 2.2.36, 2.2.37, 2.2.38 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5,
-  2.2.6 Rejected).
+  2.2.35, 2.2.36, 2.2.37, 2.2.38, 2.2.39 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4,
+  2.2.5, 2.2.6 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -4972,6 +4972,42 @@ have been resolved and archived.
         entries > 32 batch & > 36 page), and `[TAB]` arrow selection entering
         `MyProjectsDir/` (`MYPROJ~1/`) and opening nested
         `project_notes_v2.txt` (`PROJEC~1.TXT`).
+  - [x] **Bug 2.2.39: `NEXTFS.PRL` `DOS_READ` Truncates Multi-Chunk (>128B)
+    Files and Leaks Directory LFN Scratch Into Tail Line [FIXED]**:
+    - *Hardware / Platform*: ZX Spectrum Next / NextCPM (`SE_NEXT.COM` +
+      `NEXTFS.PRL`).
+    - *Reference*: `plugins/nextfs.asm` (`VFS_LOAD_FILE`, `VLF_READ_LOOP`,
+      `VLF_BYTE_LOOP`, `VFS_READ_CHUNK`); `tests/test_nextfs_dir_listing.py`
+      (Step 8).
+    - *Symptom*: Opening a multi-chunk file such as `C:/README.MD` (1,372 B)
+      from NextZXOS Drive `C:` after directory listing loaded the first 128
+      bytes cleanly, then appended stale LFN bytes from `ACTIVE_LINE_BUF + 640`
+      (e.g. `MyProjectsDir...`) onto the partial line at byte 128 and truncated
+      the remainder of the file.
+    - *Root Cause*:
+      1. Per the `+3DOS` / NextZXOS `DOS_READ` (`$0112`) specification, `DE`
+         holds unread remaining bytes **only** when `Carry = 0` (`A = 0x19`,
+         `RC_EOF`); when `Carry = 1`, all requested bytes were read and `DE` is
+         undefined. Both `VLF_READ_LOOP` and `VFS_READ_CHUNK` computed
+         `req_size - DE` even on `Carry = 1`, producing bogus chunk lengths
+         (`> 128` when `E > 128`, overrunning `LOAD_CHUNK_BUF` at
+         `ACTIVE_LINE_BUF + 512..639` into `CAT_LFN_TMP_PTR` at `+640`, then
+         terminating early because `LOAD_CHUNK_BYTES != 128`).
+      2. `VLF_BYTE_LOOP` capped `LOAD_LINE_POS` at 768 bytes (`CP 3`), which
+         would also overrun `LOAD_LINE_BUF` (`+0..+511`) into `LOAD_CHUNK_BUF`
+         (`+512`) on lines >= 512 bytes.
+    - *Resolution*:
+      - Fixed `VLF_READ_LOOP` and `VFS_READ_CHUNK` in `plugins/nextfs.asm` to
+        treat `Carry = 1` as full requested length (`128` / `CHUNK_REQ_SIZE`)
+        without reading `DE`, and compute `req_size - DE` strictly on
+        `Carry = 0, A = 0x19` (`RC_EOF`) with defensive bounds checks.
+      - Tightened `VLF_BYTE_LOOP` line cap to 511 bytes so `LOAD_LINE_BUF`
+        never overlaps `LOAD_CHUNK_BUF` at `+512`.
+      - Added Step 8 to `tests/test_nextfs_dir_listing.py` opening 1,372-byte
+        `C:/README.MD` immediately after `C:/` directory listing and verifying
+        both top (`Official System Distribution`, `|Title |Version|`,
+        `Contributor Requests`) and EOF (`Garry Lancaster`, `SpecNext Ltd`)
+        lines via `Ctrl+G` with zero LFN leakage.
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and

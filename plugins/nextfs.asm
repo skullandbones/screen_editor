@@ -1132,17 +1132,24 @@ VLF_READ_LOOP:
 	LD	BC,0003H		; File 0, page 3
 	LD	IY,DOS_READ
 	CALL	CALL_USERF_GATE
-	JR	C,VLF_HAVE_CHUNK	; Carry set -> full chunk read
+	JR	NC,VLF_READ_PARTIAL	; Carry clear -> EOF or error
+	LD	A,128			; Carry set -> all 128B read (DE undef)
+	JR	VLF_HAVE_CHUNK
 
+VLF_READ_PARTIAL:
 	; Carry clear: check if EOF reached (NextZXOS error 0x19)
 	CP	019H
 	JR	NZ,VLF_READ_DONE	; Other error -> abort
-
-VLF_HAVE_CHUNK:
-	; Bytes actually read = 128 - DE (DE = unread bytes remaining)
+	; On RC_EOF, DE = unread bytes remaining (0..128)
+	LD	A,D
+	OR	A
+	JR	NZ,VLF_READ_DONE	; Defensive: DE >= 256 -> 0 bytes
 	LD	A,128
 	SUB	E
+	JR	C,VLF_READ_DONE		; Defensive: E > 128 -> 0 bytes
 	JR	Z,VLF_READ_DONE		; 0 bytes read -> EOF
+
+VLF_HAVE_CHUNK:
 	LD	(LOAD_CHUNK_BYTES),A	; Save chunk byte count
 	LD	B,A			; B = Byte loop counter
 	LD	HL,(LOAD_CHUNK_BUF)
@@ -1157,12 +1164,18 @@ VLF_BYTE_LOOP:
 	CP	10			; LF
 	JR	Z,VLF_COMMIT_LINE
 
-	; Append character to line accumulator
+	; Append character to line accumulator (max 511B before +512 chunk buf)
 	PUSH	HL
 	LD	HL,(LOAD_LINE_POS)
 	LD	A,H
-	CP	3			; Limit 768 bytes
+	CP	2
 	JR	NC,VLF_SKIP_CHAR
+	CP	1
+	JR	NZ,VLF_POS_OK
+	LD	A,L
+	CP	0FFH
+	JR	NC,VLF_SKIP_CHAR
+VLF_POS_OK:
 	LD	DE,(LOAD_LINE_BUF)
 	ADD	HL,DE
 	POP	DE			; DE = Source HL
@@ -1505,12 +1518,23 @@ VRC_HAVE_STREAM:
 	LD	BC,0003H		; File 0, page 3
 	LD	IY,DOS_READ
 	CALL	CALL_USERF_GATE
+	JR	NC,VRC_READ_PARTIAL
+	; Carry set -> full CHUNK_REQ_SIZE bytes read (DE undefined)
+	LD	HL,(CHUNK_REQ_SIZE)
+	JR	VRC_STORE_COUNT
 
-	; Bytes read = CHUNK_REQ_SIZE - DE
+VRC_READ_PARTIAL:
+	CP	019H			; NextZXOS RC_EOF (25)?
+	JR	NZ,VRC_READ_ZERO
+	; On RC_EOF, DE = unread bytes remaining
 	LD	HL,(CHUNK_REQ_SIZE)
 	AND	A
 	SBC	HL,DE			; HL = Actual bytes read
+	JR	NC,VRC_STORE_COUNT
+VRC_READ_ZERO:
+	LD	HL,0
 
+VRC_STORE_COUNT:
 	; Set req->count at +10
 	PUSH	HL
 	LD	HL,(REQ_PKT_PTR)
