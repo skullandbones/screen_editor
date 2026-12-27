@@ -15,6 +15,7 @@ ASMCONV  = 1.0
 BEAUTIFY = 0.1
 BIGPLUG  = 0.1
 CPNET    = 1.0
+CPNETW   = 1.0
 DIFF     = 1.4
 FATFS    = 0.1
 FILEMGR  = 1.4

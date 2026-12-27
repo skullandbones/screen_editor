@@ -5,13 +5,16 @@ Provides unified serial connectivity over direct character devices
 Enforces mandatory RTR/CTS hardware flow control across all operations.
 """
 
+from __future__ import annotations
+
 import glob
 import os
 import re
 import socket
 import sys
+import threading
 import time
-from typing import Optional
+from typing import Callable, Optional, Tuple
 
 # Ensure virtual environment site-packages (pyserial, xmodem) are available
 _cur_dir = os.path.dirname(os.path.abspath(__file__))
@@ -199,3 +202,197 @@ class SerialDriver:
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         self.close()
+
+
+def parse_listen_endpoint(endpoint: str) -> Tuple[str, int]:
+    """Parses listen://[host]:port into (bind_host, port)."""
+    if not endpoint.startswith("listen://"):
+        raise ValueError(f"Not a listen:// endpoint: {endpoint}")
+    body = endpoint[len("listen://"):]
+    if ":" not in body:
+        raise ValueError(f"Missing port in endpoint: {endpoint}")
+    host_part, port_part = body.rsplit(":", 1)
+    host = host_part.strip() or "0.0.0.0"
+    port = int(port_part)
+    if not (0 <= port <= 65535):
+        raise ValueError(f"Invalid TCP port: {port}")
+    return host, port
+
+
+class TcpListenTransport:
+    """TCP listening ByteTransport for inbound ZX Spectrum Next WiFi links.
+
+    Accepts one active ESP-01 transparent TCP tunnel at a time and
+    automatically returns to accept() when the remote peer disconnects.
+    """
+
+    def __init__(
+        self,
+        endpoint: str,
+        stop_evt: Optional[threading.Event] = None,
+        on_disconnect: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self.endpoint = endpoint
+        self.bind_host, self.bind_port = parse_listen_endpoint(endpoint)
+        self._stop_evt = stop_evt
+        self._on_disconnect = on_disconnect
+        self._srv: Optional[socket.socket] = None
+        self._conn: Optional[socket.socket] = None
+        self._peer_addr: Optional[Tuple[str, int]] = None
+        self.bound_port: int = self.bind_port
+
+    def open(self) -> None:
+        """Binds and starts listening on the configured TCP endpoint."""
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((self.bind_host, self.bind_port))
+        srv.listen(1)
+        srv.settimeout(0.15)
+        self._srv = srv
+        self.bound_port = int(srv.getsockname()[1])
+        print(
+            f"[+] [WiFi] Listening for Next CP/NET-SEC on "
+            f"{self.bind_host}:{self.bound_port}",
+            flush=True,
+        )
+
+    def _drop_client(self, reason: str = "") -> None:
+        if self._conn is not None:
+            peer = self._peer_addr
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+            self._conn = None
+            self._peer_addr = None
+            if peer is not None:
+                note = f" ({reason})" if reason else ""
+                print(
+                    f"[*] [WiFi] Client {peer[0]}:{peer[1]} disconnected"
+                    f"{note}; awaiting reconnect.",
+                    flush=True,
+                )
+            if self._on_disconnect is not None:
+                self._on_disconnect()
+
+    def _ensure_client(self, deadline: float) -> bool:
+        if self._conn is not None:
+            return True
+        if self._srv is None:
+            return False
+        while time.monotonic() < deadline:
+            if self._stop_evt is not None and self._stop_evt.is_set():
+                return False
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False
+            self._srv.settimeout(min(0.15, rem))
+            try:
+                conn, addr = self._srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return False
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            conn.settimeout(0.15)
+            self._conn = conn
+            self._peer_addr = addr
+            print(
+                f"[+] [WiFi] Accepted Next CP/NET client from "
+                f"{addr[0]}:{addr[1]}",
+                flush=True,
+            )
+            return True
+        return False
+
+    def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
+        """Reads exactly size bytes from the active TCP client."""
+        deadline = time.monotonic() + timeout
+        buf = bytearray()
+        while len(buf) < size:
+            if self._stop_evt is not None and self._stop_evt.is_set():
+                return None
+            if not self._ensure_client(deadline):
+                return None
+            assert self._conn is not None
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
+            self._conn.settimeout(min(0.15, rem))
+            try:
+                chunk = self._conn.recv(size - len(buf))
+            except socket.timeout:
+                continue
+            except OSError as exc:
+                self._drop_client(str(exc))
+                return None
+            if not chunk:
+                self._drop_client("EOF")
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def write_all(self, data: bytes) -> None:
+        """Writes all bytes to the active TCP client."""
+        if self._conn is None:
+            return
+        try:
+            self._conn.sendall(data)
+        except OSError as exc:
+            self._drop_client(str(exc))
+
+    def close(self) -> None:
+        """Closes client and listening sockets cleanly."""
+        self._drop_client("server shutdown")
+        if self._srv is not None:
+            try:
+                self._srv.close()
+            except OSError:
+                pass
+            self._srv = None
+
+
+class TcpClientSocketTransport:
+    """Outbound TCP ByteTransport helper for localhost WiFi protocol tests."""
+
+    def __init__(self, host: str, port: int, timeout: float = 2.0) -> None:
+        self._sock = socket.create_connection((host, port), timeout=timeout)
+        try:
+            self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        self._sock.settimeout(0.15)
+
+    def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
+        """Reads exactly size bytes or returns None on timeout/EOF."""
+        deadline = time.monotonic() + timeout
+        buf = bytearray()
+        while len(buf) < size:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
+            self._sock.settimeout(min(0.15, rem))
+            try:
+                chunk = self._sock.recv(size - len(buf))
+            except socket.timeout:
+                continue
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def write_all(self, data: bytes) -> None:
+        """Writes all bytes to the TCP peer."""
+        self._sock.sendall(data)
+
+    def close(self) -> None:
+        """Closes the client TCP socket."""
+        try:
+            self._sock.close()
+        except OSError:
+            pass

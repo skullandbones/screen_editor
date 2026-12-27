@@ -333,3 +333,46 @@ sessions responsive without weakening wire security:
      (e.g. `picocom`) with full `vim` handle pasted code automatically; clients
      with an internal VT102 emulator (e.g. `minicom`) swallow `ESC[?2004h`, so
      use `:set paste` in `vi` before pasting indented source code.
+
+---
+
+## 6. ZX Spectrum Next Encrypted WiFi CP/NET (`FNC_SEC_BDOS = 0x30`)
+
+ZX Spectrum Next systems running NextCPM (CP/M 3.0) communicate with a host
+CP/NET server over the onboard ESP-01 WiFi UART (`$133B` TX/status, `$143B`
+RX/prescaler, `$153B` UART select, `$163B` 8N1 framing; 512 B hardware RX FIFO;
+video-timing prescaler via NextReg `$11`). Because ESP-01 AT TCP links
+(`AT+CIPSTART="TCP",...` + `AT+CIPMODE=1` passthrough) carry plaintext TCP over
+WiFi, all CP/NET traffic is wrapped end-to-end in **CP/NET-SEC v2.0**:
+
+1. **Host TCP Listener (`--endpoint listen://[host]:<port>`)**:
+   - `tests/hil/serial_driver.py` provides `TcpListenTransport` (inbound TCP
+     listener with `SO_REUSEADDR`, `TCP_NODELAY`, and automatic accept loop on
+     peer disconnect) launched via `./bridgeNextWiFi.sh`.
+   - `tests/hil/cpnet_server.py` defaults `--require-crypto` to **ON** whenever
+     `listen://` is configured, rejecting plaintext `FMT=0x00` BDOS frames and
+     plaintext `FMT=0x80` post-keyex frames unless `--allow-insecure-wifi` is
+     explicitly passed.
+   - `allow_ext_auth = True` enables `FNC_SEC_KEYEX` (`0x17`) on file-only
+     encrypted listeners without requiring `--enable-shell` or `--enable-git`.
+2. **Encrypted BDOS Tunneling (`FNC_SEC_BDOS = 0x30` inside `FMT=0x82/0x83`)**:
+   - Because classic CP/NET BDOS opcodes (`FNC 16..23` = `0x10..0x17`) collide
+     with `FNC_TERM_PROBE..FNC_SEC_KEYEX`, encrypted BDOS packets encapsulate
+     `[orig_bdos_fnc (1B) || orig_bdos_payload (N)]` inside `inner_fnc = 0x30`.
+   - The largest BDOS payload (`FNC_WRITESEQ`: `1B user + 36B FCB + 128B data =
+     165 B`) expands to `1 + 165 + 14 = 180 B <= 256 B`, fitting inside a single
+     `FMT=0x82` frame with full ChaCha20 confidentiality and 8-byte HMAC-SHA256
+     integrity + replay protection.
+3. **Shared Volatile `"GIT2"` Session Cache (`CCP_BASE - 64`)**:
+   - `NEXTWIFI.COM` (`tools/next_wifi/nextwifi.asm`) reads `WIFI.CFG` (`HOST=`,
+     `PORT=7005`, `BAUD=115200`, optional `PSK=<64-hex>`), drives ESP-01 AT
+     commands (`PROBE`, `JOIN`, `CONNECT`, `STATUS`, `CLOSE`), executes the
+     X25519 key exchange + TOFU Host ID display + `srv_proof` verification once,
+     and persists the 64-byte `"GIT2"` record (with `flags bit 1 = WIFI_ACTIVE`
+     and byte 62 = server `DID`).
+   - **`CPNETW.COM`** (`tools/next_wifi/cpnetw.asm`, symmetric-only
+     `CRYPTO_NO_X25519`), **`GITNEXT.COM`** (`tools/git_cpm/git.asm` built with
+     `-DTARGET_NEXT_CPM`), and **`CPNETW.PRL`** (`plugins/cpnetw.asm`, 8 KB
+     Slot 3 plugin for `SE_NEXT.COM` with `CRYPTO_NO_X25519` + `NW_MINIMAL`)
+     all share and update the `"GIT2"` session cache and its monotonic
+     `tx_seq`/`rx_seq` counters with zero RomWBW HBIOS dependencies.

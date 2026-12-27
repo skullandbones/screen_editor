@@ -634,6 +634,31 @@ def main():
                     os.path.join(plugin_dir, "runcom_100.bin"),
                     os.path.join(plugin_dir, "runcom_200.bin")], check=True)
 
+    # 23. Build CPNETW.PRL (8KB Slot 3 Encrypted WiFi CP/NET for NextCPM)
+    cpnetw_flags = ["-DTARGET_NEXT_CPM", "-DCRYPTO_NO_X25519", "-DNW_MINIMAL"]
+    subprocess.run([z80asm_bin] + cpnetw_flags + ["-b",
+                    f"-o={os.path.join(plugin_dir, 'cpnetw_100.bin')}",
+                    os.path.join(plugin_dir, "cpnetw.asm")], check=True)
+
+    cpnetw_200_asm = os.path.join(plugin_dir, "cpnetw_200.asm")
+    with open(os.path.join(plugin_dir, "cpnetw.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(cpnetw_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin] + cpnetw_flags + ["-b",
+                    f"-o={os.path.join(plugin_dir, 'cpnetw_200.bin')}",
+                    cpnetw_200_asm], check=True)
+    if os.path.exists(cpnetw_200_asm):
+        os.remove(cpnetw_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "CPNETW",
+                    "-o", os.path.join(plugin_dir, "CPNETW.PRL"),
+                    "--size", "8k", "--far", "--modal", "--mutate",
+                    "--has-about", "--has-config", "--bss", "1252",
+                    os.path.join(plugin_dir, "cpnetw_100.bin"),
+                    os.path.join(plugin_dir, "cpnetw_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -656,7 +681,8 @@ def main():
                 "git_100.bin", "git_200.bin",
                 "secz80_100.bin", "secz80_200.bin",
                 "z80dbg_100.bin", "z80dbg_200.bin",
-                "runcom_100.bin", "runcom_200.bin"]:
+                "runcom_100.bin", "runcom_200.bin",
+                "cpnetw_100.bin", "cpnetw_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -701,6 +727,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'SECZ80.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'Z80DBG.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'RUNCOM.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'CPNETW.PRL')}")
 
 if __name__ == "__main__":
     main()
