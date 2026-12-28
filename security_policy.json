@@ -161,7 +161,7 @@
   "tests/test_git_nex.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
-   "sha256": "ed343d311e9712bef09051981113772c6cc7c14046b787228da398be65d9605d"
+   "sha256": "b1e2f0a96dc63648b841b1ed54bcfb0713b9cd091f9f4e48c192ed3e2f2600a1"
   },
   "tests/test_linux_beautify_plugin.py": {
    "rules": ["PYSEC-011"],

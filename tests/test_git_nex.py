@@ -7,7 +7,8 @@ Validates:
   Step 3: Offline Git commands (ver, help, repos, tracked, untracked, Option A).
   Step 4: Native NextZXOS filesystem commands (pwd, dir, mkdir, cd, cls).
   Step 5: Built-in ESP-01 WiFi CLI, WIFI.CFG boot-dir fallback & BREAK abort.
-  Step 6: Clean exit to NextZXOS (tilemap teardown & soft reset).
+  Step 6: X25519 keyex DI safety ($0038 RETI guard, no EI/banner restart).
+  Step 7: Clean exit to NextZXOS (tilemap teardown & soft reset).
 """
 
 import os
@@ -177,6 +178,24 @@ class GitNexRunner:
     def press_esc(self):
         """Send Spectrum Next BREAK (Caps Shift + Space) -> ESC (0x1B)."""
         self.press_shifted(ord(" "), hold=0.10, settle=0.30)
+
+    def zrcp_any(self, cmd, timeout=2.0):
+        """Send one ZRCP command accepting normal or cpu-step prompts."""
+        self.sock.sendall((cmd + "\n").encode("ascii"))
+        self.sock.settimeout(timeout)
+        data = b""
+        try:
+            while not (
+                data.endswith(b"command> ")
+                or data.endswith(b"command@cpu-step> ")
+            ):
+                chunk = self.sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        except OSError:
+            pass
+        return data.decode("latin1", errors="replace")
 
     def type_cmd(self, text):
         sym_map = {
@@ -581,8 +600,75 @@ def run_suite():
             flush=True,
         )
 
-        # Step 6: Clean exit to NextZXOS
-        print("[*] Step 6: Testing clean 'exit' soft-reset teardown...",
+        # Step 6: X25519 keyex DI safety (regression for EI -> $0038 restart)
+        print(
+            "[*] Step 6: Verifying $0038 RETI guard and X25519 keyex DI "
+            "safety...",
+            flush=True,
+        )
+        syms = parse_map_symbols(GIT_NEX_MAP)
+        runner.zrcp_any("enter-cpu-step")
+        vec38 = runner.zrcp_any("read-memory 0038H 2").splitlines()[0].strip()
+        if vec38.lower() != "ed4d":
+            print(
+                f"[-] Step 6: Missing RETI at $0038. Buffer: {repr(vec38)}",
+                flush=True,
+            )
+            return False
+        sp = syms["LOCAL_STACK"] - 2
+        ret = syms["CMD_DONE"]
+        runner.zrcp_any(f"write-memory {sp} {ret & 0xFF}")
+        runner.zrcp_any(f"write-memory {sp + 1} {(ret >> 8) & 0xFF}")
+        runner.zrcp_any(f"write-memory {syms['HOST_CAPS']} 161")
+        runner.zrcp_any(f"write-memory {syms['USER_ABORT']} 0")
+        runner.zrcp_any(f"write-memory {syms['WIFI_HAS_PSK']} 1")
+        runner.zrcp_any(f"set-register sp={sp:04X}H")
+        runner.zrcp_any(f"set-register pc={syms['WCC_PRB_OK']:04X}H")
+        runner.zrcp_any("exit-cpu-step")
+
+        ok, scr = runner.wait_for("Securing link (X25519)...", timeout=6.0)
+        if not ok:
+            print(
+                f"[-] Step 6: DO_SEC_KEYEX did not start. "
+                f"Buffer: {repr(runner.screen_diag())}",
+                flush=True,
+            )
+            return False
+        # Run >100 50Hz vblank periods; must keep IFF-- and never restart
+        time.sleep(2.5)
+        regs = ns.zrcp(runner.sock, "get-registers", 1.5).splitlines()[0]
+        rows, _ = runner.read_tilemap()
+        joined = "\n".join(rows)
+        if (
+            "IFF--" not in regs
+            or "GIT.NEX - NextZXOS Encrypted WiFi Git" in joined
+            or "Securing link (X25519)..." not in joined
+        ):
+            print(
+                f"[-] Step 6: X25519 re-enabled IRQ or restarted banner! "
+                f"Regs: {regs!r} Buffer: {repr(runner.screen_diag())}",
+                flush=True,
+            )
+            return False
+        # Clean BREAK abort during X25519 must preserve screen and prompt
+        # Hold BREAK 0.45s to span at least one ZEsarUX X25519 ladder step
+        runner.press_shifted(ord(" "), hold=0.45, settle=0.35)
+        ok, scr = runner.wait_for("Aborted (^C).", timeout=8.0)
+        if not ok or "Securing link (X25519)..." not in scr:
+            print(
+                f"[-] Step 6: BREAK abort during X25519 failed. "
+                f"Buffer: {repr(runner.screen_diag())}",
+                flush=True,
+            )
+            return False
+        print(
+            "[+] Step 6: $0038 RETI guard, X25519 DI safety, and BREAK "
+            "abort verified.",
+            flush=True,
+        )
+
+        # Step 7: Clean exit to NextZXOS
+        print("[*] Step 7: Testing clean 'exit' soft-reset teardown...",
               flush=True)
         runner.type_cmd("exit")
         time.sleep(1.0)
@@ -590,12 +676,12 @@ def run_suite():
         out = ns.zrcp(runner.sock, "tbblue-get-register 107", 1.0)
         if not out:
             print(
-                "[-] Step 6: ZRCP unresponsive after 'exit'.", flush=True
+                "[-] Step 7: ZRCP unresponsive after 'exit'.", flush=True
             )
             return False
         reg_val = out.splitlines()[0].strip()
         print(
-            f"[+] Step 6: Clean exit verified (NextReg 0x6B={reg_val}).",
+            f"[+] Step 7: Clean exit verified (NextReg 0x6B={reg_val}).",
             flush=True,
         )
 

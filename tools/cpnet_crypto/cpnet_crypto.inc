@@ -26,6 +26,15 @@ AUTH_MODE_ENCPW	EQU	03H
 SEC_PROTO_VER	EQU	02H
 SEC_TAG_LEN	EQU	8
 
+; Suppress DI/EI around shadow-register loops when caller runs permanently DI
+; (RomWBW HBIOS far-RAM plugins or native ZX Spectrum Next .NEX executables).
+	IFDEF	CRYPTO_FAR_RAM
+	DEFINE	CRYPTO_NO_EI
+	ENDIF
+	IFDEF	TARGET_NEXT_NATIVE
+	DEFINE	CRYPTO_NO_EI
+	ENDIF
+
 ;==============================================================================
 ; Section 1: Generic Memory Wipe, Constant-Time Compare & Entropy Pool
 ;==============================================================================
@@ -1840,11 +1849,11 @@ MZ16_I:
 	ADD	HL,DE			; HL = &dst[i]
 	LD	DE,(KM_B)		; DE = &b[0]
 	LD	C,16			; count = 16
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	CALL	ROW_MAC_Z180
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 MZ16_IN:
@@ -1995,7 +2004,7 @@ M816_I:
 	LD	E,A			; Main E = a[i]
 	LD	A,(QS_PG)
 	LD	D,A			; Main D = QS_PG
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	EXX
@@ -2010,7 +2019,7 @@ M816_I:
 	CALL	ROW_MAC_Z80
 	LD	(HL),C			; dst[i+16] was 0 before this row
 	EXX				; Restore Main
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 M816_IN:
@@ -2101,7 +2110,7 @@ FE_FOLD_PROD:
 	; Z180 fast fold directly into (FE_DST) using MLT BC (* 38)
 	LD	HL,(FE_DST)
 	LD	E,0			; E = carry (0..39)
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	EXX
@@ -2134,7 +2143,7 @@ FFZ_NC1:
 	EXX				; Shadow
 	DJNZ	FFZ_LP
 	EXX				; Back to Main: E = final carry (0..39)
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 	LD	A,E
@@ -2143,7 +2152,7 @@ FFZ_NC1:
 FE_FOLD_Z80:
 	; Stack-free Z80 fold: HL=&FE_PROD[i], DE=&FE_PROD[i+32]
 	LD	HL,(FE_DST)
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	EXX
@@ -2190,7 +2199,7 @@ FF8_LP:
 	DJNZ	FF8_LP
 	LD	A,C			; A = final carry (0..39)
 	EXX				; Restore Main
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 FE_FOLD_FINAL_C:
@@ -2245,7 +2254,7 @@ FE_MUL_A24:
 	BIT	1,A
 	JR	Z,FA24_Z80
 	; Z180 fast A24: 2 hardware MLT rows (4x-unrolled) + 1 direct add
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	LD	A,41H
@@ -2258,7 +2267,7 @@ FE_MUL_A24:
 	LD	DE,(FE_SRC1)
 	LD	C,32
 	CALL	ROW_MAC_Z180
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 	JR	FA24_ADD_HI
@@ -2267,7 +2276,7 @@ FA24_Z80:
 	LD	A,(QS_PG)
 	LD	D,A
 	LD	E,41H
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	EXX
@@ -2287,7 +2296,7 @@ FA24_Z80:
 	CALL	ROW_MAC_Z80
 	LD	(HL),C
 	EXX
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 FA24_ADD_HI:
@@ -2457,11 +2466,11 @@ SQ32Z_I:
 	SUB	C
 	LD	C,A			; C = 31 - i (1..31)
 	LD	A,B			; A = a[i]
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	CALL	ROW_MAC_Z180
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 SQ32Z_IN:
@@ -2545,7 +2554,7 @@ SQ8_I:
 	LD	E,A			; Main E = a[i]
 	LD	A,(QS_PG)
 	LD	D,A			; Main D = QS_PG
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	DI
 	ENDIF
 	EXX
@@ -2572,7 +2581,7 @@ SQ8_I:
 	CALL	ROW_MAC_Z80
 	LD	(HL),C			; dst[i+16] was 0 before this row
 	EXX
-	IFNDEF	CRYPTO_FAR_RAM
+	IFNDEF	CRYPTO_NO_EI
 	EI
 	ENDIF
 SQ8_IN:
