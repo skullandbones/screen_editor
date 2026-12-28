@@ -11,11 +11,12 @@ and nested 32K FILEMGR.PRL -> 8K NEXTFS.PRL VFS access on SE_NEXT.COM:
   3. Launch SE_NEXT.COM, open Ctrl+P popup, and launch 32KB FILEMGR.PRL.
      Verify [FILEMGR] header, Src:A0:, Dst:A0:, A_TEST.TXT, and NextCPM C:/
      VFS root node in the Tree pane.
-  4. Press [L]og and switch to C: -> verify Src:C:/, 00DIR/ <DIR>, 00FILE.TXT,
-     mixed-case LFN names, case-insensitive LFN sort order, and 23-char '..'
-     truncation via nested 32K FILEMGR.PRL -> 8K NEXTFS.PRL execution.
-  5. Descend into C:/00DIR, view 00SUB.TXT with [V]iew, copy 00SUB.TXT from
-     C:/00DIR to A0:FMNEXT.TXT with [C]opy, and ascend via '../'.
+  4. Press Right Arrow into Pane:Dst, press [L]og and switch Dest pane to C:.
+     Verify Src:A0: stays untouched while Dst updates to Dst:C:/ with mixed-
+     case LFN names, case-insensitive sort order, and 23-char '..' truncation,
+     descend into Dst:C:/00DIR, then swap panes [X] to Src:C:/00DIR | Dst:A0:.
+  5. In Src:C:/00DIR, view 00SUB.TXT with [V]iew, copy 00SUB.TXT from
+     C:/00DIR to A0:FMNEXT.TXT with [C]opy, and ascend via '../' to Src:C:/.
   6. Descend into LFN directory C:/00LongDirName, verify LongSubDocument.txt,
      view its contents via [V]iew, and ascend back to C:/.
   7. Open C:/00FILE.TXT directly in SE_NEXT.COM editor via [E]dit (API +119).
@@ -40,6 +41,7 @@ sys.path.insert(0, os.path.join(PROJECT_DIR, "tools"))
 
 import next_cpm_setup as ns  # noqa: E402
 from test_nextcpm_regression import (  # noqa: E402
+    KEY_CAPS_SHIFT,
     MMC_DEFAULT as REG_MMC_DEFAULT,
     NextCpmEmulator,
     PLUGINS_DIR,
@@ -47,6 +49,17 @@ from test_nextcpm_regression import (  # noqa: E402
     TEMPLATE,
     fail_step,
 )
+
+
+def press_caps_key(emu, ascii_code):
+    """Send Caps Shift + key on NextCPM (e.g. '5'=Left, '8'=Right)."""
+    ns.zrcp(emu.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1 1")
+    time.sleep(0.15)
+    ns.zrcp(emu.sock, f"send-keys-event {ascii_code} 1 1")
+    time.sleep(0.3)
+    ns.zrcp(emu.sock, f"send-keys-event {ascii_code} 0 1")
+    ns.zrcp(emu.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0 1")
+    time.sleep(0.6)
 
 MMC_DEFAULT = os.path.join(PROJECT_DIR, "disks", "tbblue_nextcpm_fm.mmc")
 DEFAULT_PORT = 10083
@@ -274,17 +287,27 @@ def run_test(args):
         print("[+] Step 3: 32KB FILEMGR.PRL launched cleanly with A0: and "
               "C:/ VFS tree node.", flush=True)
 
-        # Step 4: Switch to C: via [L]og and verify NEXTFS.PRL LFN listing
-        print("[*] Step 4: Switching to C: via [L]og to verify nested 32K -> "
-              "8K NEXTFS.PRL LFN listing...", flush=True)
+        # Step 4: Switch Right Dest pane to C: (LFN), descend 00DIR, swap panes
+        print("[*] Step 4: Switching Right Dest pane to C: via [L]og, "
+              "verifying Dst LFN listing/sort, descending into Dst:C:/00DIR, "
+              "and swapping panes...", flush=True)
+        # Right Arrow (Caps Shift + '8') moves focus from Pane:Src -> Pane:Dst
+        press_caps_key(emu, 56)
+        ok, text = emu.wait_for("Pane:Dst", 25, poll=2, abort_on=bdos_err)
+        if not ok:
+            return fail_step(4, "Right Arrow did not focus Pane:Dst",
+                             text, emu)
         emu.press_key("l")
         ok, text = emu.wait_for("Log Drive", 20, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(4, "Log Drive modal did not appear", text, emu)
+            return fail_step(4, "Log Drive modal did not appear in Pane:Dst",
+                             text, emu)
         emu.type_line("C:")
         ok, text = emu.wait_for(
             [
-                "Src:C:/",
+                "Src:A0:",
+                "Dst:C:/",
+                "Pane:Dst",
                 "00DIR/",
                 "<DIR>",
                 "00FILE.TXT",
@@ -296,27 +319,45 @@ def run_test(args):
         )
         if not ok:
             return fail_step(
-                4, "C:/ LFN directory listing via NEXTFS.PRL failed", text, emu
+                4, "Dest pane [L]og C: LFN listing failed or overwrote Src",
+                text, emu,
             )
         if text.find(LFN_ALPHA_NAME) >= text.find(f"{LFN_DIR_NAME}/"):
             return fail_step(
                 4, "Case-insensitive LFN sort order failed (Alpha vs Dir)",
                 text, emu,
             )
-        print("[+] Step 4: Src:C:/ LFN listing, mixed case, '..' truncation, "
-              "and case-insensitive sort verified.", flush=True)
 
-        # Step 5: Descend into 00DIR, [V]iew 00SUB.TXT, [C]opy to A0:FMNEXT.TXT
-        print("[*] Step 5: Descending into C:/00DIR, viewing 00SUB.TXT, "
-              "copying to A0:FMNEXT.TXT, and ascending...", flush=True)
-        # Row 0 is 00DIR (sorted first) -> Enter descends
+        # Descend into 00DIR inside Right Dest pane (row 0 = 00DIR)
         emu.press_key(13)
         ok, text = emu.wait_for(
-            ["Src:C:/00DIR", "00SUB"], 35, poll=3, abort_on=bdos_err
+            ["Src:A0:", "Dst:C:/00DIR", "00SUB"], 35, poll=3, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(5, "Failed to descend into C:/00DIR", text, emu)
+            return fail_step(
+                4, "Failed to descend into Dst:C:/00DIR", text, emu
+            )
 
+        # Press [X] to swap panes: Src:C:/00DIR | Dst:A0:, then Left -> Src
+        emu.press_key("x")
+        ok, text = emu.wait_for(
+            ["Src:C:/00DIR", "Dst:A0:"], 30, poll=2, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(
+                4, "Swap panes [X] did not move VFS state to Src", text, emu
+            )
+        press_caps_key(emu, 53)
+        ok, text = emu.wait_for("Pane:Src", 25, poll=2, abort_on=bdos_err)
+        if not ok:
+            return fail_step(4, "Left Arrow did not return focus to Pane:Src",
+                             text, emu)
+        print("[+] Step 4: Dest pane C:/ log, Dst:C:/00DIR descent, and [X] "
+              "swap verified without overwriting Src.", flush=True)
+
+        # Step 5: View 00SUB.TXT, copy to A0:FMNEXT.TXT, and ascend via '..'
+        print("[*] Step 5: Viewing 00SUB.TXT, copying to A0:FMNEXT.TXT, and "
+              "ascending via '..'...", flush=True)
         # Row 0 is '..', Row 1 is 00SUB.TXT -> 'j' selects 00SUB.TXT
         emu.press_key("j")
         time.sleep(1.0)
