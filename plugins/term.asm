@@ -58,6 +58,12 @@ FLAG_SHELL_EOF	EQU	02H
 FLAG_RX_RLE	EQU	04H		; Lossless RLE (0xFF, count, byte)
 OPEN_FLAG_RLE	EQU	01H		; Client supports FLAG_RX_RLE decode
 OPEN_FLAG_FAST	EQU	02H		; Opt-in unencrypted TERM_IO after auth
+CLOSE_FLAG_KEEP	EQU	01H		; Keep CP/NET-SEC crypto on PTY close
+NEXT_UART_TX	EQU	133BH		; Next ESP-01 TX / status port
+NEXT_UART_RX	EQU	143BH		; Next ESP-01 RX port
+NEXT_UART_CTL	EQU	153BH		; Next UART select control port
+NEXTREG_SEL	EQU	243BH		; NextReg select port
+NEXTREG_DAT	EQU	253BH		; NextReg data port
 MAX_RX_BDOS	EQU	104		; BDOS 67 128B DMA ceiling
 MAX_RX_HBIOS	EQU	224		; Direct HBIOS 256B frame ceiling
 AUTH_WHITENED	EQU	01H
@@ -95,10 +101,11 @@ DO_TERM_EXEC:
 	RET
 
 DTE_TRANS_OK:
-	; Reset crypto state and seed entropy pool from HBIOS 50Hz timer
+	; Reset crypto state and seed entropy pool
 	XOR	A
 	LD	(HOST_CAPS),A
 	LD	(SEC_ACTIVE),A
+	LD	(USING_GIT2),A
 	LD	(QS_READY),A
 	LD	(CON_RING_EN),A
 	LD	(IO_FAST_PLAIN),A
@@ -107,22 +114,35 @@ DTE_TRANS_OK:
 	LD	(SEC_ENT_CTR),A
 	CALL	TERM_SEED_ENTROPY
 
+	; On NextCPM, try reusing NEXTWIFI's volatile "GIT2" encrypted session
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,DTE_PLAIN_PROBE
+	CALL	TERM_LOAD_GIT2
+	JR	C,DTE_PLAIN_PROBE
+	CALL	TERM_SEND_PROBE
+	JR	C,DTE_GIT2_STALE
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,DTE_GIT2_STALE
+	LD	A,(PKT_BUF + 1)
+	CP	'T'
+	JR	NZ,DTE_GIT2_STALE
+	LD	A,(PKT_BUF + 2)
+	CP	'M'
+	JR	Z,DTE_PROBE_OK
+DTE_GIT2_STALE:
+	; Cached session expired/mismatched: drop back to fresh plaintext probe
+	XOR	A
+	LD	(SEC_ACTIVE),A
+	LD	(USING_GIT2),A
+	CALL	SERIAL_DRAIN_RX
+
+DTE_PLAIN_PROBE:
 	; Step 1: Probe host for CP/NET-TERM + CP/NET-SEC v2.0 support
-	LD	HL,PKT_BUF
-	LD	(HL),'T'
-	INC	HL
-	LD	(HL),'M'
-	INC	HL
-	LD	(HL),1
-	INC	HL
-	LD	(HL),0
-	LD	A,FNC_TERM_PROBE
-	LD	B,4
-	CALL	TERM_RPC
+	CALL	TERM_SEND_PROBE
 	JR	NC,DTE_PROBE_OK
-	LD	DE,STR_ERR_CONN
-	CALL	SHOW_MSG_MODAL
-	JP	TERM_RET_CLEAN
+	JR	DTE_ERR_CONN
 
 DTE_PROBE_OK:
 	LD	A,(PKT_BUF)
@@ -143,14 +163,35 @@ DTE_PROBE_OK:
 	JP	TERM_RET_CLEAN
 
 DTE_ERR_CONN:
+	LD	A,(IS_NEXTCPM)
+	OR	A
 	LD	DE,STR_ERR_CONN
+	JR	Z,DTE_SHOW_CONN
+	LD	DE,STR_ERR_WIFI
+DTE_SHOW_CONN:
 	CALL	SHOW_MSG_MODAL
 	JP	TERM_RET_CLEAN
 
+TERM_SEND_PROBE:
+	LD	HL,PKT_BUF
+	LD	(HL),'T'
+	INC	HL
+	LD	(HL),'M'
+	INC	HL
+	LD	(HL),1
+	INC	HL
+	LD	(HL),0
+	LD	A,FNC_TERM_PROBE
+	LD	B,4
+	JP	TERM_RPC
+
 ;------------------------------------------------------------------------------
-; TERM_SEED_ENTROPY: Mix HBIOS 50Hz timer & R register into entropy pool
+; TERM_SEED_ENTROPY: Mix hardware timer/raster & R register into entropy pool
 ;------------------------------------------------------------------------------
 TERM_SEED_ENTROPY:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,TSE_NEXT
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_TIMER
 	CALL	CALL_HBIOS
@@ -161,6 +202,23 @@ TERM_SEED_ENTROPY:
 	LD	A,E
 	CALL	CRYPTO_ENTROPY_MIX
 	LD	A,D
+	JP	CRYPTO_ENTROPY_MIX
+TSE_NEXT:
+	LD	A,R
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	BC,NEXTREG_SEL
+	LD	A,1FH			; Active video raster line LSB
+	OUT	(C),A
+	LD	BC,NEXTREG_DAT
+	IN	A,(C)
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	BC,NEXTREG_SEL
+	LD	A,1EH			; Active video raster line MSB
+	OUT	(C),A
+	LD	BC,NEXTREG_DAT
+	IN	A,(C)
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	A,R
 	JP	CRYPTO_ENTROPY_MIX
 
 ;------------------------------------------------------------------------------
@@ -308,8 +366,7 @@ TERM_DO_KEYEX:
 TDK_NO_PSK:
 	; Display non-blocking status banner while X25519 runs
 	CALL	HOST_HIDE_CURSOR
-	LD	DE,STR_VT_CLEAR
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_CLEAR
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
@@ -436,6 +493,17 @@ TDK_NO_PSK:
 	LD	(SEC_RX_SEQ+2),HL
 	LD	A,1
 	LD	(SEC_ACTIVE),A
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,TDK_DONE
+	; Publish newly negotiated NextCPM session to volatile "GIT2" cache
+	LD	A,03H
+	LD	(GIT2_CACHE_FLAGS),A
+	LD	A,1
+	LD	(USING_GIT2),A
+	CALL	TERM_WIPE_GIT2_TOK
+	CALL	TERM_SAVE_GIT2
+TDK_DONE:
 	OR	A
 	RET
 TDK_LOCKED:
@@ -695,9 +763,8 @@ TSP_RX_OK:
 	LD	A,(IO_FAST_PLAIN)
 	LD	(IO_PLAIN_ACTIVE),A
 TSP_START_IO:
-	; Enter raw VT100 pass-through mode
-	LD	DE,STR_VT_CLEAR
-	CALL	PRINT_STR_Z
+	; Enter raw VT100/ANSI pass-through mode
+	CALL	PRINT_VT_ENTER
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
 	LD	(PENDING_LIT_ESC),A
@@ -878,8 +945,7 @@ TIL_CONN_LOST:
 	XOR	A
 	LD	(CON_RING_EN),A
 	LD	(IO_PLAIN_ACTIVE),A
-	LD	DE,STR_VT_RESET
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_RESET
 	LD	DE,STR_ERR_LOST
 	CALL	SHOW_MSG_MODAL
 	JP	TERM_CLEAN_EXIT
@@ -890,8 +956,7 @@ TIL_REMOTE_EOF:
 	CALL	SEND_TERM_CLOSE
 	XOR	A
 	LD	(IO_PLAIN_ACTIVE),A
-	LD	DE,STR_VT_RESET
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_RESET
 	LD	DE,STR_MSG_EOF
 	CALL	SHOW_MSG_MODAL
 	JP	TERM_CLEAN_EXIT
@@ -910,26 +975,52 @@ TERM_CLOSE_LOGIN:
 	CALL	SEND_TERM_CLOSE
 	XOR	A
 	LD	(IO_PLAIN_ACTIVE),A
+	CALL	PRINT_VT_RESET
+	LD	A,(USING_GIT2)
+	OR	A
+	JR	Z,TCL_DROP_SEC
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,TCL_DROP_SEC
+	; NextCPM shared WiFi crypto kept alive: re-prompt login immediately
+	CALL	TERM_SAVE_GIT2
+	JP	LOGIN_LOOP
+TCL_DROP_SEC:
 	CALL	SEC_WIPE_TEMP
 	CALL	SEC_CLEAR_KEYS
-	LD	DE,STR_VT_RESET
-	CALL	PRINT_STR_Z
 	JP	LOGIN_LOOP
 
 SEND_TERM_CLOSE:
 	LD	A,(SESS_ID)
 	LD	(PKT_BUF),A
-	LD	A,FNC_TERM_CLOSE
 	LD	B,1
+	LD	A,(USING_GIT2)
+	OR	A
+	JR	Z,STC_SEND
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,STC_SEND
+	LD	A,CLOSE_FLAG_KEEP
+	LD	(PKT_BUF + 1),A
+	LD	B,2
+	CALL	TERM_WIPE_GIT2_TOK
+STC_SEND:
+	LD	A,FNC_TERM_CLOSE
 	JP	TERM_RPC
 
 TERM_CLEAN_EXIT:
 	XOR	A
 	LD	(CON_RING_EN),A
 	LD	(IO_PLAIN_ACTIVE),A
-	LD	DE,STR_VT_RESET
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_RESET
 TERM_RET_CLEAN:
+	LD	A,(USING_GIT2)
+	OR	A
+	JR	Z,TRC_NOSAVE
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	CALL	NZ,TERM_SAVE_GIT2
+TRC_NOSAVE:
 	CALL	WIPE_PASS_BUF
 	LD	HL,PKT_BUF
 	LD	BC,256
@@ -1029,30 +1120,32 @@ TERM_OUT_BYTE:
 	DEC	A
 	JR	Z,TOB_ESC
 	DEC	A
-	JR	Z,TOB_OSC
+	JP	Z,TOB_OSC
 	DEC	A
 	JR	Z,TOB_OSC_ESC_ST
 	DEC	A
-	JR	Z,TOB_CSI_PFX
+	JP	Z,TOB_CSI_PFX
 	DEC	A
 	JP	Z,TOB_CSI_DROP
-	JP	TOB_CSI_Q
+	DEC	A
+	JP	Z,TOB_CSI_Q
+	JP	TOB_SKIP_1
 
 TOB_OSC_ESC_ST:
 	; State 3: inside OSC after 0x1B (checking for ST = '\' = 0x5C)
 	LD	A,E
 	CP	5CH
-	JR	Z,TOB_END_OSC
+	JP	Z,TOB_END_OSC
 	CP	07H
-	JR	Z,TOB_END_OSC
+	JP	Z,TOB_END_OSC
 	CP	']'
-	JR	Z,TOB_ENTER_OSC
+	JP	Z,TOB_ENTER_OSC
 	CP	'['
-	JR	Z,TOB_ENTER_CSI
+	JP	Z,TOB_ENTER_CSI
 	CP	1BH
 	JR	Z,TOB_SET_ESC
 	; Not ST: exit OSC and emit ESC + E
-	JR	TOB_ESC_FLUSH
+	JP	TOB_ESC_FLUSH
 
 TOB_NORM:
 	LD	A,E
@@ -1071,6 +1164,28 @@ TOB_ESC:
 	JR	Z,TOB_ENTER_CSI
 	CP	1BH
 	JP	Z,HOST_PUTC		; Back-to-back ESC: flush first, keep 1
+	; NextCPM translations: swallow 3-byte charset ESC(X, keypad ESC=/ESC>,
+	; and map DECSC/DECRC (ESC 7 / ESC 8) to NextCPM ANSI ESC[s / ESC[u.
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,TOB_ESC_FLUSH
+	LD	A,E
+	CP	'('
+	JR	Z,TOB_ENTER_SKIP1
+	CP	')'
+	JR	Z,TOB_ENTER_SKIP1
+	CP	'*'
+	JR	Z,TOB_ENTER_SKIP1
+	CP	'+'
+	JR	Z,TOB_ENTER_SKIP1
+	CP	'='
+	JR	Z,TOB_ESC_DROP
+	CP	'>'
+	JR	Z,TOB_ESC_DROP
+	CP	'7'
+	JR	Z,TOB_NX_SAVEC
+	CP	'8'
+	JR	Z,TOB_NX_RESTC
 TOB_ESC_FLUSH:
 	XOR	A
 	LD	(OUT_STATE),A
@@ -1080,6 +1195,36 @@ TOB_ESC_FLUSH:
 	CALL	HOST_PUTC
 	POP	AF
 	JP	HOST_PUTC
+TOB_ENTER_SKIP1:
+	LD	A,7
+	LD	(OUT_STATE),A
+	RET
+TOB_ESC_DROP:
+	XOR	A
+	LD	(OUT_STATE),A
+	RET
+TOB_NX_SAVEC:
+	LD	E,'s'
+	JR	TOB_NX_CSI1
+TOB_NX_RESTC:
+	LD	E,'u'
+TOB_NX_CSI1:
+	XOR	A
+	LD	(OUT_STATE),A
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,'['
+	CALL	HOST_PUTC
+	LD	A,E
+	JP	HOST_PUTC
+TOB_SKIP_1:
+	; State 7: discard 1 trailing charset ID byte after ESC ( / ) / * / +
+	LD	A,E
+	CP	1BH
+	JP	Z,TOB_SET_ESC
+	XOR	A
+	LD	(OUT_STATE),A
+	RET
 
 TOB_ENTER_OSC:
 	LD	A,2
@@ -1180,12 +1325,12 @@ TOB_CSI_Q:
 	CP	1BH
 	JR	Z,TOB_Q_REESC
 	CP	20H
-	JR	C,TOB_Q_FLUSH_E
+	JP	C,TOB_Q_FLUSH_E
 	CP	40H
 	JR	NC,TOB_Q_FINAL
 	LD	A,(CSI_LEN)
 	CP	15
-	JR	NC,TOB_Q_FLUSH_E
+	JP	NC,TOB_Q_FLUSH_E
 	PUSH	HL
 	LD	HL,CSI_BUF
 	ADD	A,L
@@ -1214,20 +1359,59 @@ TOB_Q_FINAL:
 	JR	NZ,TOB_Q_EMIT_E
 TOB_Q_CHK:
 	CALL	TOB_IS_ALTSCR
-	JR	NZ,TOB_Q_EMIT_E
+	JR	NZ,TOB_Q_NX_CHK
 	; Alt-screen enter (?1049h/1047h/47h): drop silently.
-	; Alt-screen exit  (?1049l/1047l/47l): emit VT100 clear+home so
-	; exiting vi/less/htop clears the full-screen canvas before prompt.
+	; Alt-screen exit  (?1049l/1047l/47l): emit clear+home so exiting
+	; vi/less/htop clears the full-screen canvas before prompt.
 	LD	A,E
 	CP	'l'
 	RET	NZ
 	PUSH	BC
 	PUSH	HL
-	LD	DE,STR_VT_CLEAR
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_CLEAR
 	POP	HL
 	POP	BC
 	RET
+TOB_Q_NX_CHK:
+	; On NextCPM translate DEC private modes (?25l/h -> ESC f/e,
+	; ?7h/l -> ESC[7h/l) and drop unsupported modes (?2004, ?1, ?2, etc.)
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,TOB_Q_EMIT_E
+	LD	A,(CSI_LEN)
+	CP	2
+	JR	Z,TOB_Q_NX2
+	CP	1
+	RET	NZ
+	LD	A,(CSI_BUF)
+	CP	'7'
+	RET	NZ
+	; ?7h/l -> NextCPM native ESC [ 7 h/l (autowrap)
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,'['
+	CALL	HOST_PUTC
+	LD	A,'7'
+	CALL	HOST_PUTC
+	LD	A,E
+	JP	HOST_PUTC
+TOB_Q_NX2:
+	LD	A,(CSI_BUF)
+	CP	'2'
+	RET	NZ
+	LD	A,(CSI_BUF + 1)
+	CP	'5'
+	RET	NZ
+	; ?25l -> ESC f (hide cursor), ?25h -> ESC e (show cursor)
+	LD	A,1BH
+	CALL	HOST_PUTC
+	LD	A,E
+	CP	'l'
+	LD	A,'f'
+	JR	Z,TOB_Q_NXCUR
+	LD	A,'e'
+TOB_Q_NXCUR:
+	JP	HOST_PUTC
 TOB_Q_EMIT_E:
 	PUSH	DE
 	CALL	TOB_FLUSH_CSIQ
@@ -1313,6 +1497,9 @@ TFCQ_DONE:
 ; immediately (<0.1ms) on any keypress so TERM.PRL is not trapped in empty RPCs.
 ;------------------------------------------------------------------------------
 IDLE_WAIT_KBD:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,IWK_NEXT_FB
 	LD	A,(USE_BDOS_NET)
 	OR	A
 	JR	NZ,IWK_FALLBACK
@@ -1359,6 +1546,12 @@ IWK_FALLBACK:
 	LD	D,A
 IWK_FB_OUTER:
 	LD	BC,600
+	JR	IWK_FB_LP
+IWK_NEXT_FB:
+	LD	A,(IDLE_TICKS)
+	LD	D,A
+IWK_NX_OUTER:
+	LD	BC,1800
 IWK_FB_LP:
 	PUSH	BC
 	CALL	CON_RX_HAS_DATA
@@ -1369,7 +1562,11 @@ IWK_FB_LP:
 	OR	C
 	JR	NZ,IWK_FB_LP
 	DEC	D
-	JR	NZ,IWK_FB_OUTER
+	JR	Z,IWK_STEP_UP
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,IWK_NX_OUTER
+	JR	IWK_FB_OUTER
 IWK_STEP_UP:
 	; Step idle interval: 2 -> 4 -> 10 -> 25 ticks (40..500ms)
 	LD	A,(IDLE_TICKS)
@@ -1402,7 +1599,12 @@ DO_ESCAPE_MENU:
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
+	LD	A,(IS_NEXTCPM)
+	OR	A
 	LD	DE,STR_ESC_TITLE
+	JR	Z,DEM_TITLE_OK
+	LD	DE,STR_ESC_TITLE_NX
+DEM_TITLE_OK:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
@@ -1483,8 +1685,7 @@ PROMPT_LOGIN_MODAL:
 	LD	(CUR_FIELD),A		; 0=User, 1=Pass
 
 	CALL	HOST_HIDE_CURSOR
-	LD	DE,STR_VT_CLEAR
-	CALL	PRINT_STR_Z
+	CALL	PRINT_VT_CLEAR
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
@@ -1521,6 +1722,10 @@ PLM_NO_FP:
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	JR	Z,PLM_NO_IO_ROW
+	; WiFi (NextCPM) requires mandatory ChaCha20+HMAC: omit Fast Plain row
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,PLM_NO_IO_ROW
 	LD	A,(MODAL_ROW)
 	LD	(IO_ROW),A
 	LD	DE,STR_LOG_IO
@@ -1568,10 +1773,13 @@ PLM_PWD_SP:
 	SUB	(HL)
 	CALL	PRINT_N_SPACES
 
-	; Redraw opt-in I/O mode toggle when CP/NET-SEC v2.0 is active
+	; Redraw opt-in I/O mode toggle when CP/NET-SEC v2.0 is active (wired)
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	JR	Z,PLM_POS_CUR
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,PLM_POS_CUR
 	LD	A,(IO_ROW)
 	LD	H,A
 	LD	A,(MODAL_COL)
@@ -1700,6 +1908,9 @@ PLM_TOGGLE:
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	JR	Z,PLM_TOG_2
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	NZ,PLM_TOG_2
 	LD	A,(CUR_FIELD)
 	INC	A
 	CP	3
@@ -1861,7 +2072,12 @@ DO_TERM_ABOUT:
 	CALL	MODAL_LINE
 	LD	DE,STR_ABT_L2
 	CALL	MODAL_LINE
+	LD	A,(IS_NEXTCPM)
+	OR	A
 	LD	DE,STR_ABT_L3
+	JR	Z,DTA_L3_OK
+	LD	DE,STR_ABT_L3_NX
+DTA_L3_OK:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_KEY
 	CALL	MODAL_LINE
@@ -1902,7 +2118,12 @@ CFG_LOOP:
 	CALL	FORMAT_CFG_TERM
 	LD	DE,LINE_BUF
 	CALL	MODAL_LINE
+	LD	A,(IS_NEXTCPM)
+	OR	A
 	LD	DE,STR_CFG_KEYS
+	JR	Z,CFG_KEYS_OK
+	LD	DE,STR_CFG_KEYS_NX
+CFG_KEYS_OK:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
@@ -1914,7 +2135,7 @@ CFG_LOOP:
 	CP	1BH
 	JR	Z,CFG_CHK_ESC
 	CP	0DH
-	JR	Z,CFG_DONE
+	JP	Z,CFG_DONE
 	CP	'u'
 	JR	Z,CFG_U
 	CP	'U'
@@ -1943,6 +2164,9 @@ CFG_CHK_ESC:
 	JP	CFG_LOOP
 
 CFG_U:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JP	NZ,CFG_LOOP
 	LD	A,(CFG_UNIT)
 	INC	A
 	CP	8
@@ -1967,6 +2191,9 @@ CFG_ST:
 	LD	(CFG_TIMEOUT_S),A
 	JP	CFG_LOOP
 CFG_M:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JP	NZ,CFG_LOOP
 	LD	A,(CFG_TRANSPORT)
 	INC	A
 	CP	3
@@ -1987,9 +2214,22 @@ CFG_DONE:
 	RET
 
 ;------------------------------------------------------------------------------
-; Transport Initialization: Auto-Select HBIOS UART 1 vs Resident BDOS 66/67
+; Transport Initialization: Next ESP-01 WiFi vs RomWBW HBIOS / BDOS 66/67
 ;------------------------------------------------------------------------------
 TERM_INIT_TRANSPORT:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,TIT_ROMWBW
+	; Select Next ESP-01 UART without altering prescaler set by NEXTWIFI
+	LD	BC,NEXT_UART_CTL
+	XOR	A			; bit 6=0 (ESP), bit 4=0 (keep baud)
+	OUT	(C),A
+	XOR	A
+	LD	(USE_BDOS_NET),A
+	CALL	SERIAL_DRAIN_RX
+	OR	A
+	RET
+TIT_ROMWBW:
 	; Check BDOS Function 12 (H bit 1 = CP/NET resident)
 	LD	C,12
 	LD	DE,0
@@ -2366,13 +2606,56 @@ SER_WRITE_CKS:
 	ADD	A,C
 	LD	C,A
 	POP	AF
-; SER_WRITE_BYTE: Poll BF_CIOOST with 50Hz timer + ESC abort before CIOOUT
+; SER_WRITE_BYTE: Poll Next ESP-01 ($133B) or HBIOS BF_CIOOST before send
 SER_WRITE_BYTE:
 	CALL	PUMP_CON_RX
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
 	PUSH	AF
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,SWB_HBIOS
+	; Next ESP-01 UART TX: bit 1 of $133B == 0 means TX FIFO ready
+	LD	BC,NEXT_UART_TX
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,SWB_NX_SEND
+	LD	A,(CFG_TIMEOUT_S)
+	OR	A
+	JR	NZ,SWB_NX_T1
+	LD	A,2
+SWB_NX_T1:
+	ADD	A,A
+	ADD	A,A
+	LD	H,A
+SWB_NX_OUT:
+	LD	DE,40000
+SWB_NX_LP:
+	LD	BC,NEXT_UART_TX
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,SWB_NX_SEND
+	LD	A,E
+	AND	3FH
+	CALL	Z,PUMP_CON_RX
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,SWB_NX_LP
+	DEC	H
+	JR	NZ,SWB_NX_OUT
+	JP	SWB_ABORT
+SWB_NX_SEND:
+	POP	AF
+	LD	BC,NEXT_UART_TX
+	OUT	(C),A
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+SWB_HBIOS:
 	LD	A,(CFG_UNIT)
 	LD	C,A
 	LD	B,BF_CIOOST
@@ -2491,6 +2774,78 @@ SER_READ_BYTE:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,SRB_HBIOS
+	; Fast path: Next ESP-01 RX FIFO non-empty (bit 0 of $133B)
+	LD	BC,NEXT_UART_TX
+	IN	A,(C)
+	BIT	0,A
+	JR	NZ,SRB_NX_RDY
+	CALL	PUMP_CON_RX
+	; 6 outer slices * 45,000 iters ~= 0.9s/unit at 28MHz Next turbo
+	LD	A,(CFG_TIMEOUT_S)
+	OR	A
+	JR	NZ,SRB_NX_T1
+	LD	A,2
+SRB_NX_T1:
+	CP	6
+	JR	C,SRB_NX_T2
+	LD	A,5
+SRB_NX_T2:
+	LD	B,A
+	ADD	A,A			; 2x
+	ADD	A,B			; 3x
+	ADD	A,A			; 6x
+	LD	H,A
+SRB_NX_OUT:
+	LD	DE,45000
+SRB_NX_LP:
+	LD	BC,NEXT_UART_TX
+	IN	A,(C)
+	BIT	0,A
+	JR	NZ,SRB_NX_RDY
+	LD	A,E
+	AND	3FH
+	JR	NZ,SRB_NX_DEC
+	CALL	PUMP_CON_RX
+	LD	A,(CON_RING_EN)
+	OR	A
+	JR	NZ,SRB_NX_DEC
+	; During pre-session probe/keyex, allow BREAK (ESC) / Ctrl+C abort
+	PUSH	HL
+	PUSH	DE
+	CALL	HOST_CHECK_KEY
+	JR	Z,SRB_NX_NOAB
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,SRB_NX_ABPOP
+	CP	03H
+	JR	Z,SRB_NX_ABPOP
+SRB_NX_NOAB:
+	POP	DE
+	POP	HL
+SRB_NX_DEC:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,SRB_NX_LP
+	DEC	H
+	JR	NZ,SRB_NX_OUT
+	JP	SRB_TIMEOUT
+SRB_NX_ABPOP:
+	POP	DE
+	POP	HL
+	JP	SRB_TIMEOUT
+SRB_NX_RDY:
+	LD	BC,NEXT_UART_RX
+	IN	A,(C)
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+SRB_HBIOS:
 	; Fast path: if Port B RX already has a byte, read immediately without
 	; timer setup overhead (keeps 243B bursts well ahead of 115,200 baud).
 	LD	A,(CFG_UNIT)
@@ -2585,6 +2940,23 @@ SRB_TIMEOUT:
 	RET
 
 SERIAL_DRAIN_RX:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,SDR_HBIOS
+	LD	DE,512
+SDR_NX_LP:
+	LD	BC,NEXT_UART_TX
+	IN	A,(C)
+	BIT	0,A
+	RET	Z
+	LD	BC,NEXT_UART_RX
+	IN	A,(C)
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,SDR_NX_LP
+	RET
+SDR_HBIOS:
 	LD	D,0
 SDR_LP:
 	LD	A,(CFG_UNIT)
@@ -2650,6 +3022,16 @@ SHOW_MSG_MODAL:
 	RET
 
 FORMAT_CFG_UNIT:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,FCU_HBIOS
+	LD	HL,STR_CFG_U_NX
+	LD	DE,LINE_BUF
+	CALL	COPY_STR_Z
+	XOR	A
+	LD	(DE),A
+	RET
+FCU_HBIOS:
 	LD	HL,STR_CFG_U
 	LD	DE,LINE_BUF
 	CALL	COPY_STR_Z
@@ -2693,6 +3075,12 @@ FORMAT_CFG_TRN:
 	LD	HL,STR_CFG_M
 	LD	DE,LINE_BUF
 	CALL	COPY_STR_Z
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,FCT_ROMWBW
+	LD	HL,STR_TRN_WIFI
+	JR	FCT_CPY
+FCT_ROMWBW:
 	LD	A,(CFG_TRANSPORT)
 	OR	A
 	LD	HL,STR_TRN_AUTO
@@ -2779,6 +3167,15 @@ IHA_TRY_IY:
 	JR	NZ,IHA_ERR
 IHA_OK:
 	LD	(HOST_API_PTR),IX
+	; Detect NextCPM host (SE_NEXT.COM installs JP opcode 0xC3 at +82)
+	XOR	A
+	LD	(IS_NEXTCPM),A
+	LD	A,(IX+82)
+	CP	0C3H
+	JR	NZ,IHA_NOT_NEXT
+	LD	A,1
+	LD	(IS_NEXTCPM),A
+IHA_NOT_NEXT:
 	LD	A,(IX+14)
 	LD	(HOST_COLS),A
 	LD	A,(IX+16)
@@ -2869,6 +3266,188 @@ CALL_HBIOS:
 	EX	(SP),HL
 	RET
 
+HOST_FAR_PEEK:
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	PUSH	BC
+	LD	BC,128			; Offset +128: TRAMP_FAR_PEEK
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
+	RET
+
+;------------------------------------------------------------------------------
+; Console Reset/Clear Dispatch (NextCPM ANSI Compat vs RomWBW VT100)
+;------------------------------------------------------------------------------
+PRINT_VT_ENTER:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	LD	DE,STR_VT_CLEAR
+	JR	Z,PVT_GO
+	LD	DE,STR_NX_ENTER
+	JR	PVT_GO
+PRINT_VT_CLEAR:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	LD	DE,STR_VT_CLEAR
+	JR	Z,PVT_GO
+	LD	DE,STR_NX_CLEAR
+	JR	PVT_GO
+PRINT_VT_RESET:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	LD	DE,STR_VT_RESET
+	JR	Z,PVT_GO
+	LD	DE,STR_NX_RESET
+PVT_GO:
+	JP	PRINT_STR_Z
+
+;------------------------------------------------------------------------------
+; NextCPM Volatile "GIT2" Session Cache (64B at ((TPA[0007H])-9)*256 + 0xC0)
+; Shared with NEXTWIFI.COM, CPNETW.COM, CPNETW.PRL, and GITNEXT.COM.
+;------------------------------------------------------------------------------
+TERM_GET_GIT2_ADDR:
+	; Read TPA[0007H] via TRAMP_FAR_PEEK (A=0FFH = NextCPM CPM_USER_BANK)
+	LD	HL,0007H
+	LD	A,0FFH
+	CALL	HOST_FAR_PEEK
+	CP	0C9H			; Ensure (A - 9) >= 0C0H (Common RAM)
+	RET	C
+	SUB	9
+	LD	H,A
+	LD	L,0C0H
+	OR	A
+	RET
+
+TERM_WIPE_GIT2_TOK:
+	LD	HL,GIT2_AUTH_TOKEN
+	LD	BC,8
+	JP	CRYPTO_WIPE
+
+TERM_LOAD_GIT2:
+	CALL	TERM_GET_GIT2_ADDR
+	RET	C
+	PUSH	HL
+	LD	B,64
+	XOR	A
+TLG_CK:
+	ADD	A,(HL)
+	INC	HL
+	DJNZ	TLG_CK
+	POP	HL
+	OR	A
+	JR	NZ,TLG_BAD
+	LD	A,(HL)
+	CP	'G'
+	JR	NZ,TLG_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'I'
+	JR	NZ,TLG_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'T'
+	JR	NZ,TLG_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'2'
+	JR	NZ,TLG_BAD
+	INC	HL
+	LD	A,(HL)			; +4: SESS_ID
+	OR	A
+	JR	Z,TLG_BAD
+	LD	(SESS_ID),A
+	LD	(SEC_SESS_ID),A
+	INC	HL
+	LD	A,(HL)			; +5: SEC_FLAGS
+	LD	(GIT2_CACHE_FLAGS),A
+	AND	01H
+	JR	Z,TLG_BAD		; Must have ENC=1
+	LD	(SEC_ACTIVE),A
+	INC	HL
+	LD	DE,SEC_TX_SEQ
+	LD	BC,4
+	LDIR
+	LD	DE,SEC_RX_SEQ
+	LD	BC,4
+	LDIR
+	LD	DE,GIT2_AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	LD	DE,SEC_K_SESS
+	LD	BC,32
+	LDIR
+	LD	DE,SEC_HOST_FP
+	LD	BC,8
+	LDIR
+	LD	A,(HL)			; +62: server DID
+	LD	(CFG_SERVER_ID),A
+	LD	(SEC_DID),A
+	LD	A,(CFG_CLIENT_ID)
+	LD	(SEC_SID),A
+	XOR	A
+	LD	(SEC_SRV_FLAGS),A	; Use AUTH_MODE_ENCPW inside FMT=0x82
+	CALL	SEC_DERIVE_SUBKEYS
+	LD	A,1
+	LD	(USING_GIT2),A
+	OR	A
+	RET
+TLG_BAD:
+	SCF
+	RET
+
+TERM_SAVE_GIT2:
+	CALL	TERM_GET_GIT2_ADDR
+	RET	C
+	PUSH	HL
+	LD	(HL),'G'
+	INC	HL
+	LD	(HL),'I'
+	INC	HL
+	LD	(HL),'T'
+	INC	HL
+	LD	(HL),'2'
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	A,(GIT2_CACHE_FLAGS)
+	OR	03H			; bit0=ENC, bit1=WIFI_ACTIVE
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,SEC_TX_SEQ
+	LD	BC,4
+	LDIR
+	LD	HL,SEC_RX_SEQ
+	LD	BC,4
+	LDIR
+	LD	HL,GIT2_AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	LD	HL,SEC_K_SESS
+	LD	BC,32
+	LDIR
+	LD	HL,SEC_HOST_FP
+	LD	BC,8
+	LDIR
+	EX	DE,HL
+	LD	A,(CFG_SERVER_ID)
+	LD	(HL),A
+	INC	HL
+	XOR	A
+	LD	(HL),A
+	POP	HL
+	LD	B,63
+	XOR	A
+TSG_CK:
+	ADD	A,(HL)
+	INC	HL
+	DJNZ	TSG_CK
+	NEG
+	LD	(HL),A
+	RET
+
 ;==============================================================================
 ; Read-Only Strings
 ;==============================================================================
@@ -2879,6 +3458,14 @@ STR_VT_RESET:
 	DB	1BH,"[?1l",1BH,">",1BH,"[r"
 STR_VT_CLEAR:
 	DB	1BH,"[?7h",1BH,"[0m",1BH,"[2J",1BH,"[H",0
+; NextCPM Zenith Z-19 + ANSI sequences (ESC < enables ANSI ESC D/E/M;
+; ESC [ ? 2 h restores default Z-19; ESC [ 7 h enables autowrap; ESC e cursor)
+STR_NX_ENTER:
+	DB	1BH,"<"
+STR_NX_CLEAR:
+	DB	1BH,"[7h",1BH,"[0m",1BH,"[2J",1BH,"[H",0
+STR_NX_RESET:
+	DB	1BH,"[?2h",1BH,"[7h",1BH,"[0m",1BH,"[2J",1BH,"[H",1BH,"e",0
 STR_XTERM:	DB	"xterm"
 STR_VT100:	DB	"vt100"
 
@@ -2908,6 +3495,8 @@ STR_LOG_FTR:
 
 STR_ESC_TITLE:
 	DB	"|         Remote Terminal Menu (Ctrl+])          |",0
+STR_ESC_TITLE_NX:
+	DB	"|          Remote Terminal Menu (EDIT)           |",0
 STR_ESC_L1:
 	DB	"|   [Q]   Disconnect and return to SE.COM        |",0
 STR_ESC_L2:
@@ -2927,11 +3516,15 @@ STR_ABT_L2:
 	DB	"|   CP/NET-SEC v2.0 (X25519 + ChaCha20 + HMAC)   |",0
 STR_ABT_L3:
 	DB	"|   HBIOS UART 1 & BDOS 66/67 - Ctrl+] Escape    |",0
+STR_ABT_L3_NX:
+	DB	"|   Next ESP-01 WiFi ($133B) - EDIT/^] Escape    |",0
 
 STR_CFG_TITLE:
 	DB	"|             TERM.PRL Configuration             |",0
 STR_CFG_U:
 	DB	"|   [U] HBIOS Char Unit (1..7): [ ",0
+STR_CFG_U_NX:
+	DB	"|   [U] Next ESP-01 WiFi Port : [ $133B ]        |",0
 STR_CFG_S:
 	DB	"|   [S] CP/NET Server ID (DID): [ ",0
 STR_CFG_T:
@@ -2950,12 +3543,16 @@ STR_TRN_HBIOS:
 	DB	"HBIOS ]        |",0
 STR_TRN_BDOS:
 	DB	"BDOS66]        |",0
+STR_TRN_WIFI:
+	DB	"WIFI  ]        |",0
 STR_TRM_XTERM:
 	DB	"xterm ]        |",0
 STR_TRM_VT100:
 	DB	"vt100 ]        |",0
 STR_CFG_KEYS:
 	DB	"|   Press [U/S/T/M/E] to change, [ESC] to exit   |",0
+STR_CFG_KEYS_NX:
+	DB	"|   Press [S/T/E] to change, [ESC] to exit       |",0
 
 STR_ERR_RES:
 	DB	"|  CP/NET resident: set Transport to AUTO/BDOS66 |",0
@@ -2965,6 +3562,8 @@ STR_ERR_UART:
 	DB	"|  Configured HBIOS Char Unit is not available   |",0
 STR_ERR_CONN:
 	DB	"|  Host CP/NET-TERM server unreachable           |",0
+STR_ERR_WIFI:
+	DB	"|  WiFi host unreachable (run NEXTWIFI CONNECT)  |",0
 STR_ERR_DIS:
 	DB	"|  Host shell disabled (start --enable-shell)    |",0
 STR_ERR_AUTH:
@@ -3024,6 +3623,8 @@ PCR_LP:
 	PUSH	HL			; TRAMP_GET_KEY clobbers HL
 	CALL	HOST_GET_KEY
 	POP	HL
+	CP	17H			; NextCPM EDIT (CS+1) vs Ctrl+W?
+	CALL	Z,NX_MAP_EDIT_KEY
 	LD	E,A
 	INC	HL
 	LD	(CON_RX_CNT),HL
@@ -3044,6 +3645,30 @@ PCR_DONE:
 	POP	DE
 	POP	BC
 	POP	AF
+	RET
+
+; NX_MAP_EDIT_KEY: On NextCPM, distinguish physical EDIT (CS+1 -> Escape Menu)
+; from EXTEND+W (CS+SS+W -> literal Ctrl+W 0x17). Preserves HL.
+NX_MAP_EDIT_KEY:
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	LD	A,17H
+	RET	Z
+	PUSH	BC
+	LD	BC,07FFEH		; Row 7: bit 1 = Symbol Shift (0=held)
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,NMEK_CTRLW
+	LD	BC,0FBFEH		; Row 2: bit 1 = 'W' key (0=held)
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,NMEK_CTRLW
+	POP	BC
+	LD	A,ESC_HOTKEY		; Physical EDIT -> Local Escape Menu
+	RET
+NMEK_CTRLW:
+	POP	BC
+	LD	A,17H
 	RET
 
 ; CON_RX_HAS_DATA: Pump and return NZ if ring non-empty, Z if empty.
@@ -3283,7 +3908,11 @@ KEX_ACC		EQU	KEX_PCT + 1		; 1B fractional accumulator
 KEX_WAIT_ROW	EQU	KEX_ACC + 1		; 1B modal status row
 CSI_LEN		EQU	KEX_WAIT_ROW + 1	; 1B buffered CSI ? param len
 CSI_BUF		EQU	CSI_LEN + 1		; 16B buffered CSI ? params
-CRYPTO_BSS	EQU	CSI_BUF + 16
+IS_NEXTCPM	EQU	CSI_BUF + 16		; 1B 1=NextCPM SE_NEXT host
+USING_GIT2	EQU	IS_NEXTCPM + 1		; 1B 1=shared "GIT2" cache
+GIT2_CACHE_FLAGS EQU	USING_GIT2 + 1		; 1B preserved GIT2 flags
+GIT2_AUTH_TOKEN	EQU	GIT2_CACHE_FLAGS + 1	; 8B preserved/cleared token
+CRYPTO_BSS	EQU	GIT2_AUTH_TOKEN + 8
 ; 2KB console RX ring overlays handshake-only QS_RAW (1280B) at end of BSS
 CON_RX_RING	EQU	QS_RAW
 BSS_END		EQU	CON_RX_RING + CON_RX_SIZE

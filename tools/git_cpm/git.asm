@@ -159,6 +159,7 @@ IFDEF TARGET_NEXT_CPM
 	LD	BC,NEXT_UART_CTL
 	XOR	A
 	OUT	(C),A
+	LD	(NX_SEQ_LEN),A
 ENDIF
 
 	; Copy CP/M command tail from 0080H before any BDOS DMA overwrites it
@@ -6869,13 +6870,28 @@ READ_LINE_EDIT:
 	LD	(CMD_BUF),A
 	LD	(HIST_DRAFT_SAVED),A
 	LD	(HIST_DRAFT),A
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+	LD	(NX_SEQ_LEN),A
+ENDIF
+ENDIF
 	LD	A,(HIST_COUNT)
 	LD	(HIST_POS),A
 
 RLE_LP:
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+	CALL	NX_POLL_CON
+ELSE
 	LD	E,0FFH
 	LD	C,6			; BDOS 6 Direct Console I/O
 	CALL	BDOS
+ENDIF
+ELSE
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+ENDIF
 	OR	A
 	JR	Z,RLE_LP
 	CP	1BH			; ESC or ANSI CSI/SS3 sequence
@@ -6886,7 +6902,7 @@ RLE_LP:
 	JP	Z,RLE_ENTER
 	CP	08H			; Backspace
 	JP	Z,RLE_BS
-IFDEF TARGET_NEXT_NATIVE
+IFDEF TARGET_NEXT_CPM
 	CP	7FH			; Next EXTEND+DELETE -> Forward Delete
 	JP	Z,RLE_DEL
 ELSE
@@ -7280,13 +7296,17 @@ IFDEF TARGET_NEXT_NATIVE
 	; Native keyboard queues CSI bytes immediately in KBD_CSI_BUF
 	LD	DE,16
 ELSE
-	LD	DE,24000
+	LD	DE,1000			; ~20-200ms over banked NextCPM BDOS 6
 ENDIF
 PCT_NX_LP:
 	PUSH	DE
+IFDEF TARGET_NEXT_NATIVE
 	LD	E,0FFH
 	LD	C,6
 	CALL	BDOS
+ELSE
+	CALL	NX_POLL_CON
+ENDIF
 	POP	DE
 	OR	A
 	JR	NZ,PCT_GOT
@@ -7352,6 +7372,196 @@ PCT_GOT:
 	POP	BC
 	OR	A
 	RET
+
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+;------------------------------------------------------------------------------
+; NX_POLL_CON: Non-blocking BDOS 6 console poll with NextCPM key translation.
+; Translates ZX Spectrum Next / NextCPM single-byte arrow & paging codes into
+; ANSI CSI sequences (queued in NX_SEQ_BUF) while polling the ULA keyboard
+; matrix (port 0x00FE) to preserve genuine EXTEND+<letter> Ctrl shortcuts.
+; Output: A = 0 if no key available, else translated byte (0x1B starts CSI).
+;------------------------------------------------------------------------------
+NX_POLL_CON:
+	LD	A,(NX_SEQ_LEN)
+	OR	A
+	JR	Z,NPC_RAW
+	PUSH	HL
+	LD	HL,(NX_SEQ_PTR)
+	LD	A,(HL)
+	INC	HL
+	LD	(NX_SEQ_PTR),HL
+	LD	HL,NX_SEQ_LEN
+	DEC	(HL)
+	POP	HL
+	RET
+NPC_RAW:
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	OR	A
+	RET	Z
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	D,A			; Save raw NextCPM keycode
+	; Check Caps Shift without Symbol Shift: True/Inv Video & Graph
+	LD	BC,07FFEH		; Row 7: bit 1 = Symbol Shift
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,NPC_DISPATCH		; Symbol Shift held (EXTEND) -> raw
+	LD	BC,0FEFEH		; Row 0: bit 0 = Caps Shift
+	IN	A,(C)
+	BIT	0,A
+	JR	NZ,NPC_DISPATCH		; Caps Shift not held -> raw
+	LD	BC,0F7FEH		; Row 3: bit 2='3', bit 3='4'
+	IN	A,(C)
+	BIT	2,A
+	JP	Z,NPC_RET_TAB		; CS+3 (True Video) -> Tab (0x09)
+	BIT	3,A
+	JP	Z,NPC_SET_PGUP		; CS+4 (Inv Video) -> ESC [ 5 ~
+	LD	BC,0EFFEH		; Row 4: bit 1='9'
+	IN	A,(C)
+	BIT	1,A
+	JP	Z,NPC_SET_PGDN		; CS+9 (Graph) -> ESC [ 6 ~
+NPC_DISPATCH:
+	LD	A,D
+	CP	1FH			; XBIOS Up Arrow
+	JP	Z,NPC_SET_UP
+	CP	05H			; WordStar Up Arrow vs Ctrl+E (End)
+	JR	Z,NPC_CHK_UP_E
+	CP	0BH			; Sinclair VT Up Arrow vs Ctrl+K
+	JR	Z,NPC_CHK_UP_K
+	CP	1EH			; XBIOS Down Arrow
+	JP	Z,NPC_SET_DN
+	CP	18H			; WordStar Down Arrow vs Ctrl+X
+	JR	Z,NPC_CHK_DN_X
+	CP	0AH			; Sinclair VT Down Arrow vs LF
+	JR	Z,NPC_CHK_DN_6
+	CP	01H			; WordStar Left Arrow vs Ctrl+A (Home)
+	JR	Z,NPC_CHK_LT_A
+	CP	08H			; Sinclair VT Left Arrow vs BS
+	JR	Z,NPC_CHK_LT_5
+	CP	06H			; WordStar Right Arrow vs Ctrl+F
+	JR	Z,NPC_CHK_RT_F
+	CP	13H			; True Video vs Ctrl+S
+	JR	Z,NPC_CHK_TV_S
+	CP	14H			; Inv Video vs Ctrl+T
+	JR	Z,NPC_CHK_IV_T
+	CP	07H			; Graph vs Ctrl+G
+	JR	Z,NPC_CHK_GR_G
+NPC_DONE_RAW:
+	LD	A,D
+NPC_DONE:
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+NPC_CHK_UP_E:
+	LD	BC,0FBFEH		; Row 2: bit 2 = 'E'
+	IN	A,(C)
+	BIT	2,A
+	JR	Z,NPC_DONE_RAW		; 'E' held -> Ctrl+E (End)
+	JR	NPC_SET_UP
+NPC_CHK_UP_K:
+	LD	BC,0BFFEH		; Row 6: bit 2 = 'K'
+	IN	A,(C)
+	BIT	2,A
+	JR	Z,NPC_DONE_RAW		; 'K' held -> Ctrl+K
+	LD	BC,0EFFEH		; Row 4: bit 3 = '7' (Up)
+	IN	A,(C)
+	BIT	3,A
+	JR	Z,NPC_SET_UP
+	JR	NPC_DONE_RAW
+NPC_CHK_DN_X:
+	LD	BC,0FEFEH		; Row 0: bit 2 = 'X'
+	IN	A,(C)
+	BIT	2,A
+	JR	Z,NPC_DONE_RAW		; 'X' held -> Ctrl+X
+	JR	NPC_SET_DN
+NPC_CHK_DN_6:
+	LD	BC,0EFFEH		; Row 4: bit 4 = '6' (Down)
+	IN	A,(C)
+	BIT	4,A
+	JR	Z,NPC_SET_DN
+	JR	NPC_DONE_RAW
+NPC_CHK_LT_A:
+	LD	BC,0FDFEH		; Row 1: bit 0 = 'A'
+	IN	A,(C)
+	BIT	0,A
+	JR	Z,NPC_DONE_RAW		; 'A' held -> Ctrl+A (Home)
+	JR	NPC_SET_LT
+NPC_CHK_LT_5:
+	LD	BC,0F7FEH		; Row 3: bit 4 = '5' (Left)
+	IN	A,(C)
+	BIT	4,A
+	JR	Z,NPC_SET_LT
+	JR	NPC_DONE_RAW
+NPC_CHK_RT_F:
+	LD	BC,0FDFEH		; Row 1: bit 3 = 'F'
+	IN	A,(C)
+	BIT	3,A
+	JR	Z,NPC_DONE_RAW		; 'F' held -> Ctrl+F
+	JR	NPC_SET_RT
+NPC_CHK_TV_S:
+	LD	BC,0FDFEH		; Row 1: bit 1 = 'S'
+	IN	A,(C)
+	BIT	1,A
+	JR	Z,NPC_DONE_RAW		; 'S' held -> Ctrl+S
+NPC_RET_TAB:
+	LD	A,09H
+	JR	NPC_DONE
+NPC_CHK_IV_T:
+	LD	BC,0FBFEH		; Row 2: bit 4 = 'T'
+	IN	A,(C)
+	BIT	4,A
+	JR	Z,NPC_DONE_RAW		; 'T' held -> Ctrl+T
+	JR	NPC_SET_PGUP
+NPC_CHK_GR_G:
+	LD	BC,0FDFEH		; Row 1: bit 4 = 'G'
+	IN	A,(C)
+	BIT	4,A
+	JR	Z,NPC_DONE_RAW		; 'G' held -> Ctrl+G
+	JR	NPC_SET_PGDN
+
+NPC_SET_UP:
+	LD	A,'A'
+	JR	NPC_QUEUE_CSI2
+NPC_SET_DN:
+	LD	A,'B'
+	JR	NPC_QUEUE_CSI2
+NPC_SET_RT:
+	LD	A,'C'
+	JR	NPC_QUEUE_CSI2
+NPC_SET_LT:
+	LD	A,'D'
+NPC_QUEUE_CSI2:
+	LD	(NX_SEQ_BUF+1),A
+	LD	A,'['
+	LD	(NX_SEQ_BUF),A
+	LD	A,2
+	JR	NPC_QUEUE_FIN
+NPC_SET_PGUP:
+	LD	A,'5'
+	JR	NPC_QUEUE_CSI3
+NPC_SET_PGDN:
+	LD	A,'6'
+NPC_QUEUE_CSI3:
+	LD	(NX_SEQ_BUF+1),A
+	LD	A,'['
+	LD	(NX_SEQ_BUF),A
+	LD	A,'~'
+	LD	(NX_SEQ_BUF+2),A
+	LD	A,3
+NPC_QUEUE_FIN:
+	LD	(NX_SEQ_LEN),A
+	LD	HL,NX_SEQ_BUF
+	LD	(NX_SEQ_PTR),HL
+	LD	A,1BH
+	JP	NPC_DONE
+ENDIF
+ENDIF
 
 ; GET_HIST_PTR: A = slot index (0..15) -> HL = HIST_BUF + A*224
 GET_HIST_PTR:
@@ -10358,13 +10568,29 @@ CAS_FL_APP:
 ; Output: CY=0 saved (Ctrl+S), CY=1 aborted (Ctrl+Q / Ctrl+C)
 ;------------------------------------------------------------------------------
 CME_RUN_EDITOR:
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+	XOR	A
+	LD	(NX_SEQ_LEN),A
+ENDIF
+ENDIF
 	LD	DE,ANSI_CME_CLR
 	CALL	PRINT_Z
 	CALL	CME_DRAW_ALL
 CME_KEY_LP:
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+	CALL	NX_POLL_CON
+ELSE
 	LD	E,0FFH
 	LD	C,6			; BDOS 6 Direct Console I/O
 	CALL	BDOS
+ENDIF
+ELSE
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+ENDIF
 	OR	A
 	JR	Z,CME_KEY_LP
 CME_DISPATCH_KEY:
@@ -10380,7 +10606,7 @@ CME_DISPATCH_KEY:
 	JP	Z,CME_DO_ENTER
 	CP	08H			; Backspace
 	JP	Z,CME_DO_BS
-IFDEF TARGET_NEXT_NATIVE
+IFDEF TARGET_NEXT_CPM
 	CP	7FH			; Next EXTEND+DELETE -> Forward Delete
 	JP	Z,CME_DO_DEL
 ELSE
@@ -13822,6 +14048,13 @@ EDIT_LEN:	DB	0
 EDIT_CUR:	DB	0
 EDIT_OLD_LEN:	DB	0
 EDIT_CSI_P1:	DB	0
+IFDEF TARGET_NEXT_CPM
+IFNDEF TARGET_NEXT_NATIVE
+NX_SEQ_LEN:	DB	0
+NX_SEQ_PTR:	DW	NX_SEQ_BUF
+NX_SEQ_BUF:	DB	0,0,0
+ENDIF
+ENDIF
 HIST_COUNT:	DB	0
 HIST_POS:	DB	0
 HIST_DRAFT_SAVED: DB	0

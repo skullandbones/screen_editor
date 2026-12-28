@@ -62,6 +62,11 @@ GIT_NEX_INIT_HW:
 	; Map Bank 15 low 8KB page (30) to Slot 0 ($0000..$1FFF) for scratch
 	LD	DE,0501EH		; NextReg $50 = 30
 	CALL	GNX_WRITE_REG
+	; Guard IM1 vector ($0038) with RETI so stray IRQs never NOP-slide
+	LD	HL,0038H
+	LD	(HL),0EDH
+	INC	HL
+	LD	(HL),04DH
 	; Set CPU speed to 28 MHz for fast crypto & tilemap redraws
 	LD	DE,00703H		; NextReg $07 = 3 (28 MHz)
 	CALL	GNX_WRITE_REG
@@ -418,7 +423,9 @@ GCO_NORMAL:
 	LD	A,(GNX_ROW)
 	CP	NEXT_TILEMAP_ROWS - 1
 	JR	C,GCO_WR_INC
+	PUSH	BC
 	CALL	GNX_SCROLL_UP
+	POP	BC
 	JR	GCO_PUT_VIS
 GCO_WR_INC:
 	INC	A

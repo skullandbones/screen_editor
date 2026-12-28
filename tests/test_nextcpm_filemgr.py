@@ -5,20 +5,22 @@ Validates 32KB Far RAM dual-mode plugin execution (Slots 0..3 native at 0x0100)
 and nested 32K FILEMGR.PRL -> 8K NEXTFS.PRL VFS access on SE_NEXT.COM:
 
   1. Stage workspace-local MMC image with SE_NEXT.COM, PLUGIN.PRL, NEXTFS.PRL,
-     FILEMGR.PRL, HELPNEXT.OVL, PLUGIN.CFG, A_TEST.TXT, C:/00FILE.TXT, and
-     C:/00DIR/00SUB.TXT.
+     FILEMGR.PRL, HELPNEXT.OVL, PLUGIN.CFG, A_TEST.TXT, C:/00FILE.TXT,
+     C:/00DIR/00SUB.TXT, and mixed-case FAT32 LFN files/directories.
   2. Boot headless ZEsarUX TBBlue into NextCPM and IMPORT staged files to A:.
   3. Launch SE_NEXT.COM, open Ctrl+P popup, and launch 32KB FILEMGR.PRL.
      Verify [FILEMGR] header, Src:A0:, Dst:A0:, A_TEST.TXT, and NextCPM C:/
      VFS root node in the Tree pane.
   4. Press Right Arrow into Pane:Dst, press [L]og and switch Dest pane to C:.
-     Verify Src:A0: stays untouched while Dst updates to Dst:C:/ (00DIR,
-     00FILE.TXT), descend into Dst:C:/00DIR, then press [X] to swap panes
-     into Src:C:/00DIR | Dst:A0: and focus Pane:Src.
+     Verify Src:A0: stays untouched while Dst updates to Dst:C:/ with mixed-
+     case LFN names, case-insensitive sort order, and 23-char '..' truncation,
+     descend into Dst:C:/00DIR, then swap panes [X] to Src:C:/00DIR | Dst:A0:.
   5. In Src:C:/00DIR, view 00SUB.TXT with [V]iew, copy 00SUB.TXT from
-     C:/00DIR to A0:FMNEXT.TXT with [C]opy, and ascend via '..' to Src:C:/.
-  6. Open C:/00FILE.TXT directly in SE_NEXT.COM editor via [E]dit (API +119).
-  7. Close document, open A:FMNEXT.TXT to confirm VFS->CP/M copy fidelity,
+     C:/00DIR to A0:FMNEXT.TXT with [C]opy, and ascend via '../' to Src:C:/.
+  6. Descend into LFN directory C:/00LongDirName, verify LongSubDocument.txt,
+     view its contents via [V]iew, and ascend back to C:/.
+  7. Open C:/00FILE.TXT directly in SE_NEXT.COM editor via [E]dit (API +119).
+  8. Close document, open A:FMNEXT.TXT to confirm VFS->CP/M copy fidelity,
      and exit cleanly back to the A> prompt.
 
 Adheres strictly to AGENTS.md Rules 9 and 10.
@@ -65,6 +67,12 @@ DEFAULT_PORT = 10083
 A_TEST_TEXT = "NextCPM A drive filemgr fixture\r\n"
 C_ROOT_TEXT = "NEXTCPM_FILEMGR_ROOT_CANARY\r\nSecond root line\r\n"
 C_SUB_TEXT = "NEXTCPM_FILEMGR_SUB_CANARY\r\nSecond subdir line\r\n"
+C_LFN_TEXT = "NEXTCPM_FILEMGR_LFN_CANARY\r\nLong filename line\r\n"
+LFN_ALPHA_NAME = "00longAlpha.txt"
+LFN_DIR_NAME = "00LongDirName"
+LFN_SUB_NAME = "LongSubDocument.txt"
+LFN_TRUNC_NAME = "00VeryLongFilenameBeyond23Chars.txt"
+LFN_TRUNC_DISP = "00VeryLongFilenameBey.."
 
 
 def find_cpm3_zip():
@@ -150,6 +158,7 @@ def stage_mmc_image(mmc, rebuild=False):
         a_test = os.path.join(tmp, "A_TEST.TXT")
         c_root = os.path.join(tmp, "00FILE.TXT")
         c_sub = os.path.join(tmp, "00SUB.TXT")
+        c_lfn = os.path.join(tmp, "LFN_BODY.TXT")
         plugin_cfg = os.path.join(tmp, "PLUGIN.CFG")
         with open(a_test, "wb") as fp:
             fp.write(A_TEST_TEXT.encode("ascii"))
@@ -157,6 +166,8 @@ def stage_mmc_image(mmc, rebuild=False):
             fp.write(C_ROOT_TEXT.encode("ascii"))
         with open(c_sub, "wb") as fp:
             fp.write(C_SUB_TEXT.encode("ascii"))
+        with open(c_lfn, "wb") as fp:
+            fp.write(C_LFN_TEXT.encode("ascii"))
         with open(plugin_cfg, "wb") as fp:
             fp.write(
                 b"SLOT0=FILEMGR.PRL,DYNAMIC\r\n"
@@ -177,12 +188,25 @@ def stage_mmc_image(mmc, rebuild=False):
             "mcopy", "-o", "-i", target, c_sub, "::/00DIR/00SUB.TXT",
             check=True,
         )
+        mtools_run(
+            "mcopy", "-o", "-i", target, c_lfn, f"::/{LFN_ALPHA_NAME}",
+            check=True,
+        )
+        mtools_run(
+            "mcopy", "-o", "-i", target, c_lfn, f"::/{LFN_TRUNC_NAME}",
+            check=True,
+        )
+        mtools_run("mmd", "-D", "s", "-i", target, f"::/{LFN_DIR_NAME}")
+        mtools_run(
+            "mcopy", "-o", "-i", target, c_lfn,
+            f"::/{LFN_DIR_NAME}/{LFN_SUB_NAME}", check=True,
+        )
 
     return need_import
 
 
 def run_test(args):
-    """Execute the 7-step NextCPM FILEMGR.PRL end-to-end test suite."""
+    """Execute the 8-step NextCPM FILEMGR.PRL end-to-end test suite."""
     start_time = time.time()
     mmc = args.mmc
     bdos_err = ["Bdos Err", "CP/M Error"]
@@ -263,9 +287,10 @@ def run_test(args):
         print("[+] Step 3: 32KB FILEMGR.PRL launched cleanly with A0: and "
               "C:/ VFS tree node.", flush=True)
 
-        # Step 4: Switch Right Dest pane to C:, descend into 00DIR, swap panes
+        # Step 4: Switch Right Dest pane to C: (LFN), descend 00DIR, swap panes
         print("[*] Step 4: Switching Right Dest pane to C: via [L]og, "
-              "descending into Dst:C:/00DIR, and swapping panes...", flush=True)
+              "verifying Dst LFN listing/sort, descending into Dst:C:/00DIR, "
+              "and swapping panes...", flush=True)
         # Right Arrow (Caps Shift + '8') moves focus from Pane:Src -> Pane:Dst
         press_caps_key(emu, 56)
         ok, text = emu.wait_for("Pane:Dst", 25, poll=2, abort_on=bdos_err)
@@ -279,12 +304,28 @@ def run_test(args):
                              text, emu)
         emu.type_line("C:")
         ok, text = emu.wait_for(
-            ["Src:A0:", "Dst:C:/", "Pane:Dst", "00DIR", "<DIR>", "00FILE"],
+            [
+                "Src:A0:",
+                "Dst:C:/",
+                "Pane:Dst",
+                "00DIR/",
+                "<DIR>",
+                "00FILE.TXT",
+                LFN_ALPHA_NAME,
+                f"{LFN_DIR_NAME}/",
+                LFN_TRUNC_DISP,
+            ],
             45, poll=3, abort_on=bdos_err,
         )
         if not ok:
             return fail_step(
-                4, "Dest pane [L]og C: failed or overwrote Src pane", text, emu
+                4, "Dest pane [L]og C: LFN listing failed or overwrote Src",
+                text, emu,
+            )
+        if text.find(LFN_ALPHA_NAME) >= text.find(f"{LFN_DIR_NAME}/"):
+            return fail_step(
+                4, "Case-insensitive LFN sort order failed (Alpha vs Dir)",
+                text, emu,
             )
 
         # Descend into 00DIR inside Right Dest pane (row 0 = 00DIR)
@@ -360,10 +401,54 @@ def run_test(args):
         print("[+] Step 5: Subdir descent, VFS Viewer, C:->A: Copy, and '..' "
               "ascent verified.", flush=True)
 
-        # Step 6: Direct [E]dit of C:/00FILE.TXT into SE_NEXT.COM via API +119
-        print("[*] Step 6: Opening C:/00FILE.TXT directly in SE_NEXT.COM via "
+        # Step 6: Descend into LFN directory 00LongDirName and [V]iew LFN file
+        print("[*] Step 6: Descending into LFN directory C:/00LongDirName "
+              "and viewing LongSubDocument.txt...", flush=True)
+        # Sorted rows: 0=00DIR/, 1=00FILE.TXT, 2=00longAlpha.txt,
+        #              3=00LongDirName/ -> press 'j' x3 then Enter
+        for _ in range(3):
+            emu.press_key("j")
+            time.sleep(0.5)
+        emu.press_key(13)
+        ok, text = emu.wait_for(
+            ["../", LFN_SUB_NAME], 35, poll=3, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(
+                6, f"Failed to descend into LFN dir {LFN_DIR_NAME}", text, emu
+            )
+        # Row 0 is '../', Row 1 is LongSubDocument.txt -> 'j' then 'v'
+        emu.press_key("j")
+        time.sleep(1.0)
+        emu.press_key("v")
+        ok, text = emu.wait_for(
+            ["FILEMGR VIEW", "NEXTCPM_FILEMGR_LFN_CANARY"],
+            35, poll=3, abort_on=bdos_err,
+        )
+        if not ok:
+            return fail_step(
+                6, f"Quick Viewer failed on LFN file {LFN_SUB_NAME}", text, emu
+            )
+        emu.press_key("q")
+        ok, text = emu.wait_for(LFN_SUB_NAME, 25, poll=2, abort_on=bdos_err)
+        if not ok:
+            return fail_step(6, "Failed to return from LFN viewer", text, emu)
+        emu.press_key("k")
+        time.sleep(1.0)
+        emu.press_key(13)
+        ok, text = emu.wait_for(
+            ["Src:C:/", LFN_ALPHA_NAME], 35, poll=3, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(6, "Parent '../' ascent from LFN dir failed",
+                             text, emu)
+        print("[+] Step 6: LFN subdir descent, LongSubDocument.txt view, "
+              "and ascent verified.", flush=True)
+
+        # Step 7: Direct [E]dit of C:/00FILE.TXT into SE_NEXT.COM via API +119
+        print("[*] Step 7: Opening C:/00FILE.TXT directly in SE_NEXT.COM via "
               "[E]dit (API +119)...", flush=True)
-        # Row 0 is 00DIR, Row 1 is 00FILE.TXT -> 'j' then 'e'
+        # Row 0 is 00DIR/, Row 1 is 00FILE.TXT -> 'j' then 'e'
         emu.press_key("j")
         time.sleep(1.0)
         emu.press_key("e")
@@ -373,25 +458,25 @@ def run_test(args):
         )
         if not ok:
             return fail_step(
-                6, "Direct [E]dit of C:/00FILE.TXT via API +119 failed",
+                7, "Direct [E]dit of C:/00FILE.TXT via API +119 failed",
                 text, emu,
             )
-        print("[+] Step 6: C:/00FILE.TXT loaded in SE_NEXT.COM editor via "
+        print("[+] Step 7: C:/00FILE.TXT loaded in SE_NEXT.COM editor via "
               "Host API +119.", flush=True)
 
-        # Step 7: Open A:FMNEXT.TXT to confirm copy fidelity and exit cleanly
-        print("[*] Step 7: Verifying A:FMNEXT.TXT content and exiting cleanly "
+        # Step 8: Open A:FMNEXT.TXT to confirm copy fidelity and exit cleanly
+        print("[*] Step 8: Verifying A:FMNEXT.TXT content and exiting cleanly "
               "to A>...", flush=True)
         emu.press_ctrl("w")
         ok, text = emu.wait_for("set 80x24", 25, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "Failed to close C:/00FILE.TXT", text, emu)
+            return fail_step(8, "Failed to close C:/00FILE.TXT", text, emu)
         emu.press_key("o")
         ok, text = emu.wait_for(
             "filename to open", 25, poll=2, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(7, "Open File browser did not open", text, emu)
+            return fail_step(8, "Open File browser did not open", text, emu)
         for _ in range(3):
             emu.press_backspace()
         emu.type_line("A:")
@@ -400,7 +485,7 @@ def run_test(args):
         )
         if not ok:
             return fail_step(
-                7, "Switch to DRIVE A: or FMNEXT.TXT listing failed",
+                8, "Switch to DRIVE A: or FMNEXT.TXT listing failed",
                 text, emu,
             )
         emu.type_line("FMNEXT.TXT")
@@ -410,13 +495,13 @@ def run_test(args):
         )
         if not ok:
             return fail_step(
-                7, "A:FMNEXT.TXT copy fidelity verification failed", text, emu
+                8, "A:FMNEXT.TXT copy fidelity verification failed", text, emu
             )
         emu.press_ctrl("q")
         ok, text = emu.wait_for("A>", 30, poll=3, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "Clean exit to A> prompt failed", text, emu)
-        print("[+] Step 7: A:FMNEXT.TXT verified and SE_NEXT.COM exited "
+            return fail_step(8, "Clean exit to A> prompt failed", text, emu)
+        print("[+] Step 8: A:FMNEXT.TXT verified and SE_NEXT.COM exited "
               "cleanly to A>.", flush=True)
     finally:
         emu.stop()

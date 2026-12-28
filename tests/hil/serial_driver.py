@@ -10,6 +10,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import select
 import socket
 import sys
 import threading
@@ -239,14 +240,39 @@ class TcpListenTransport:
         self._srv: Optional[socket.socket] = None
         self._conn: Optional[socket.socket] = None
         self._peer_addr: Optional[Tuple[str, int]] = None
+        self.conn_gen: int = 0
         self.bound_port: int = self.bind_port
+
+    @property
+    def has_client(self) -> bool:
+        """True when a client TCP socket is currently attached."""
+        return self._conn is not None
+
+    @staticmethod
+    def _configure_client_sock(conn: socket.socket) -> None:
+        """Enables TCP_NODELAY and aggressive TCP keepalive on client links."""
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        try:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if hasattr(socket, "TCP_KEEPIDLE"):
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15)
+            if hasattr(socket, "TCP_KEEPINTVL"):
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+            if hasattr(socket, "TCP_KEEPCNT"):
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+        except OSError:
+            pass
+        conn.settimeout(0.15)
 
     def open(self) -> None:
         """Binds and starts listening on the configured TCP endpoint."""
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((self.bind_host, self.bind_port))
-        srv.listen(1)
+        srv.listen(4)
         srv.settimeout(0.15)
         self._srv = srv
         self.bound_port = int(srv.getsockname()[1])
@@ -265,6 +291,7 @@ class TcpListenTransport:
                 pass
             self._conn = None
             self._peer_addr = None
+            self.conn_gen += 1
             if peer is not None:
                 note = f" ({reason})" if reason else ""
                 print(
@@ -274,6 +301,29 @@ class TcpListenTransport:
                 )
             if self._on_disconnect is not None:
                 self._on_disconnect()
+
+    def _install_client(
+        self,
+        conn: socket.socket,
+        addr: Tuple[str, int],
+        superseded: bool = False,
+    ) -> None:
+        if self._conn is not None:
+            reason = (
+                f"superseded by {addr[0]}:{addr[1]}"
+                if superseded
+                else "replaced"
+            )
+            self._drop_client(reason)
+        self._configure_client_sock(conn)
+        self._conn = conn
+        self._peer_addr = addr
+        self.conn_gen += 1
+        print(
+            f"[+] [WiFi] Accepted Next CP/NET client from "
+            f"{addr[0]}:{addr[1]}",
+            flush=True,
+        )
 
     def _ensure_client(self, deadline: float) -> bool:
         if self._conn is not None:
@@ -293,23 +343,17 @@ class TcpListenTransport:
                 continue
             except OSError:
                 return False
-            try:
-                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            except OSError:
-                pass
-            conn.settimeout(0.15)
-            self._conn = conn
-            self._peer_addr = addr
-            print(
-                f"[+] [WiFi] Accepted Next CP/NET client from "
-                f"{addr[0]}:{addr[1]}",
-                flush=True,
-            )
+            self._install_client(conn, addr, superseded=False)
             return True
         return False
 
     def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
-        """Reads exactly size bytes from the active TCP client."""
+        """Reads exactly size bytes from the active TCP client.
+
+        Monitors both the active client socket and the listening socket via
+        select() so a new inbound connection immediately supersedes a stale
+        or half-open peer without wedging the bridge.
+        """
         deadline = time.monotonic() + timeout
         buf = bytearray()
         while len(buf) < size:
@@ -321,7 +365,31 @@ class TcpListenTransport:
             rem = deadline - time.monotonic()
             if rem <= 0:
                 return None
-            self._conn.settimeout(min(0.15, rem))
+            wait_s = min(0.15, rem)
+            if self._srv is not None:
+                try:
+                    rlist, _, _ = select.select(
+                        [self._srv, self._conn], [], [], wait_s
+                    )
+                except (OSError, ValueError):
+                    self._drop_client("select error")
+                    return None
+                if not rlist:
+                    continue
+                if self._srv in rlist:
+                    try:
+                        new_conn, new_addr = self._srv.accept()
+                    except OSError:
+                        pass
+                    else:
+                        self._install_client(
+                            new_conn, new_addr, superseded=True
+                        )
+                        return None
+                if self._conn not in rlist:
+                    continue
+            else:
+                self._conn.settimeout(wait_s)
             try:
                 chunk = self._conn.recv(size - len(buf))
             except socket.timeout:

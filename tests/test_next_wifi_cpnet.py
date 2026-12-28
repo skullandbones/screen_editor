@@ -13,6 +13,8 @@ Validates:
   Step 5: Peer TCP disconnect and auto-reconnect on the same TcpListenTransport.
   Step 6: Optional 32-byte mutual-auth PSK (mismatch rejected, match succeeds).
   Step 7: Encrypted FNC_GIT_PROBE over listen:// TCP (--enable-git).
+  Step 8: GITNEXT forced-crypto IO mode and token resume over listen:// TCP.
+  Step 9: Stale/half-open TCP client supersede (idle, mid-RX, and mid-TX).
 """
 
 import os
@@ -71,9 +73,19 @@ from tests.hil.cpnet_server import (
 )
 from tests.hil.cpnet_term import (
     AUTH_MODE_ENC_PASS,
+    CAP_CRYPTO_V2,
+    CAP_ENABLED,
+    CLOSE_FLAG_KEEP_CRYPTO,
+    CpnetTermService,
     FNC_TERM_AUTH,
+    FNC_TERM_CLOSE,
+    FNC_TERM_IO,
     FNC_TERM_OPEN,
+    FNC_TERM_PROBE,
+    MAX_RX_HBIOS,
+    OPEN_FLAG_RLE,
     TERM_ERR_AUTH,
+    TERM_ERR_SESSION,
     TERM_OK,
     create_auth_file_entry,
 )
@@ -311,6 +323,32 @@ def step1_build_and_hygiene() -> bool:
                     print(
                         f"[-] Step 1: GITNEXT.COM missing tools marker "
                         f"{marker!r}.",
+                        flush=True,
+                    )
+                    return False
+            # Verify NextCPM ULA keyboard matrix translation for GITNEXT -I
+            # command history (Up/Down/Left/Right) and commit editor keys.
+            ula_probes = (
+                b"\x01\xfe\xfb\xed\x78",  # LD BC,0FBFEH ; IN A,(C) ('E'/Up)
+                b"\x01\xfe\xfe\xed\x78",  # LD BC,0FEFEH ; IN A,(C) ('X'/Dn)
+                b"\x01\xfe\xfd\xed\x78",  # LD BC,0FDFEH ; IN A,(C) ('A'/Lt)
+                b"\x01\xfe\xef\xed\x78",  # LD BC,0EFFEH ; IN A,(C) ('6'/'7')
+            )
+            for probe in ula_probes:
+                if probe not in blob:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM missing NextCPM ULA key "
+                        f"probe {probe.hex()}.",
+                        flush=True,
+                    )
+                    return False
+            # Verify LOCAL_STACK (LD SP,LOCAL_STACK at offset 4) <= 0xCFC0
+            if len(blob) >= 7 and blob[4] == 0x31:
+                gn_stack = blob[5] | (blob[6] << 8)
+                if gn_stack > 0xCFC0:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM LOCAL_STACK "
+                        f"0x{gn_stack:04X} exceeds 0xCFC0.",
                         flush=True,
                     )
                     return False
@@ -956,6 +994,372 @@ def step8_gitnext_io_mode_and_resume(tmp_dir: str) -> bool:
     return True
 
 
+def step9_stale_half_open_supersede(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 9: Testing half-open zombie TCP supersede without restart...",
+        flush=True,
+    )
+    root_s = os.path.join(tmp_dir, "root_supersede")
+    os.makedirs(root_s, exist_ok=True)
+    host_id = os.path.join(tmp_dir, "host_supersede.id")
+
+    with CpnetSerialServer(
+        root_dir=root_s,
+        endpoint="listen://127.0.0.1:0",
+        host_id_file=host_id,
+    ) as srv_s:
+        port = srv_s.listen_port
+        tr1 = TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+        tr2 = None
+        tr3 = None
+        tr4 = None
+        try:
+            # 9a: Client 1 completes keyex + GETCWD, then stays silently open
+            c1, _, kr1 = _do_keyex(tr1)
+            if c1 is None:
+                print(
+                    f"[-] Step 9: Initial tr1 keyex failed. "
+                    f"Buffer: {repr(kr1)}",
+                    flush=True,
+                )
+                return False
+            r1 = _rpc_sec_bdos(tr1, c1, FNC_EXT_GETCWD, b"\x00")
+            if r1 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Initial tr1 GETCWD failed. "
+                    f"Buffer: {repr(r1)}",
+                    flush=True,
+                )
+                return False
+
+            # Client 2 connects while tr1 is still open (half-open zombie)
+            tr2 = TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            c2, _, kr2 = _do_keyex(tr2)
+            if c2 is None:
+                print(
+                    f"[-] Step 9: Superseding tr2 keyex failed. "
+                    f"Buffer: {repr(kr2)}",
+                    flush=True,
+                )
+                return False
+            r2 = _rpc_sec_bdos(tr2, c2, FNC_EXT_GETCWD, b"\x00")
+            if r2 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Superseding tr2 GETCWD failed. "
+                    f"Buffer: {repr(r2)}",
+                    flush=True,
+                )
+                return False
+
+            # 9b: Stall tr2 mid-header (ENQ -> ACK -> truncated 2-byte header)
+            tr2.write_all(b"\x05")
+            ack2 = tr2.read_exact(1, 2.0)
+            if ack2 != b"\x06":
+                print(
+                    f"[-] Step 9: Expected ACK on tr2 ENQ. "
+                    f"Buffer: {repr(ack2)}",
+                    flush=True,
+                )
+                return False
+            tr2.write_all(b"\x01\x80")
+            time.sleep(0.05)
+
+            # Client 3 supersedes mid-RX tr2; must see ACK (zero leaked NAK)
+            tr3 = RecordingTransport(
+                TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            )
+            c3, _, kr3 = _do_keyex(tr3)
+            if c3 is None:
+                print(
+                    f"[-] Step 9: Mid-RX supersede tr3 keyex failed. "
+                    f"Buffer: {repr((kr3, bytes(tr3.rx_wire[:16])))}",
+                    flush=True,
+                )
+                return False
+            if tr3.rx_wire[:1] != b"\x06":
+                print(
+                    f"[-] Step 9: Leaked byte before ACK on tr3. "
+                    f"Buffer: {repr(bytes(tr3.rx_wire[:16]))}",
+                    flush=True,
+                )
+                return False
+            r3 = _rpc_sec_bdos(tr3, c3, FNC_EXT_GETCWD, b"\x00")
+            if r3 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Mid-RX supersede tr3 GETCWD failed. "
+                    f"Buffer: {repr(r3)}",
+                    flush=True,
+                )
+                return False
+
+            # 9c: Stall tr3 mid-TX (send request, never ACK server response)
+            wire3 = c3.seal(
+                True,
+                SERVER_DID,
+                CLIENT_SID,
+                FNC_SEC_BDOS,
+                bytes([FNC_EXT_GETCWD, 0]),
+            )
+            stall_pkt = CpnetPacket(
+                fmt=FMT_SEC_REQ,
+                did=SERVER_DID,
+                sid=CLIENT_SID,
+                fnc=0,
+                payload=wire3,
+            )
+            if not send_packet(tr3, stall_pkt, timeout=3.0, retries=3):
+                print(
+                    "[-] Step 9: Failed to submit mid-TX stall packet on tr3.",
+                    flush=True,
+                )
+                return False
+            time.sleep(0.08)
+
+            # Client 4 supersedes mid-TX tr3; must not receive tr3's response
+            tr4 = RecordingTransport(
+                TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            )
+            c4, _, kr4 = _do_keyex(tr4)
+            if c4 is None:
+                print(
+                    f"[-] Step 9: Mid-TX supersede tr4 keyex failed. "
+                    f"Buffer: {repr((kr4, bytes(tr4.rx_wire[:16])))}",
+                    flush=True,
+                )
+                return False
+            if tr4.rx_wire[:1] != b"\x06":
+                print(
+                    f"[-] Step 9: Cross-client TX leaked onto tr4. "
+                    f"Buffer: {repr(bytes(tr4.rx_wire[:16]))}",
+                    flush=True,
+                )
+                return False
+            r4 = _rpc_sec_bdos(tr4, c4, FNC_EXT_GETCWD, b"\x00")
+            if r4 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Mid-TX supersede tr4 GETCWD failed. "
+                    f"Buffer: {repr(r4)}",
+                    flush=True,
+                )
+                return False
+        finally:
+            for sock_tr in (tr4, tr3, tr2, tr1):
+                if sock_tr is not None:
+                    sock_tr.close()
+
+    print(
+        "[+] Step 9: Stale/half-open idle, mid-RX, and mid-TX clients "
+        "superseded cleanly without bridge restart.",
+        flush=True,
+    )
+    return True
+
+
+def _rpc_sec_term(tr, crypto: CryptoSession, fnc: int, payload: bytes):
+    """Sends encrypted FMT=0x82 TERM RPC and returns decrypted reply."""
+    wire = crypto.seal(True, SERVER_DID, CLIENT_SID, fnc, payload)
+    pkt = CpnetPacket(
+        fmt=FMT_SEC_REQ, did=SERVER_DID, sid=CLIENT_SID, fnc=0, payload=wire
+    )
+    if not send_packet(tr, pkt, timeout=3.0, retries=3):
+        return None
+    resp = recv_packet(tr, poll_timeout=3.0, byte_timeout=3.0)
+    if resp is None or resp.fmt != FMT_SEC_RESP:
+        return None
+    opened = crypto.open(False, CLIENT_SID, SERVER_DID, resp.payload)
+    if opened is None:
+        return None
+    inner_fnc, inner_pl = opened
+    if inner_fnc != fnc:
+        return None
+    return inner_pl
+
+
+def step10_encrypted_term_keep_crypto(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 10: Verifying NextCPM TERM.PRL encrypted PTY & "
+        "CLOSE_FLAG_KEEP_CRYPTO over listen:// TCP...",
+        flush=True,
+    )
+    disk_dir = os.path.join(tmp_dir, "term_disk")
+    os.makedirs(disk_dir, exist_ok=True)
+    auth_path = os.path.join(tmp_dir, "term_auth")
+    with open(auth_path, "w", encoding="utf-8") as fp:
+        fp.write(create_auth_file_entry("nextusr", "NextPass99!"))
+    os.chmod(auth_path, 0o600)
+    term_svc = CpnetTermService(
+        enabled=True,
+        allowed_user="nextusr",
+        auth_file=auth_path,
+        shell_cmd=["/bin/bash", "--noprofile", "--norc"],
+        cwd=disk_dir,
+        fail_delay_s=0.0,
+        host_id_file=os.path.join(tmp_dir, "term_host.id"),
+        hist_file=os.path.join(tmp_dir, "term.hist"),
+    )
+    with CpnetSerialServer(
+        root_dir=disk_dir,
+        endpoint="listen://127.0.0.1:0",
+        term_service=term_svc,
+    ) as srv:
+        port = srv.listen_port
+        tr = RecordingTransport(
+            TcpClientSocketTransport("127.0.0.1", port, timeout=4.0)
+        )
+        try:
+            # 1. NEXTWIFI CONNECT X25519 keyex
+            crypto, _, _ = _do_keyex(tr)
+            if crypto is None:
+                print("[-] Step 10: X25519 keyex failed. Buffer: ''",
+                      flush=True)
+                return False
+            sid = crypto.sess_id
+
+            # 2. Encrypted TERM_PROBE reusing NEXTWIFI session
+            pr = _rpc_sec_term(tr, crypto, FNC_TERM_PROBE, b"TM\x01\x00")
+            want = CAP_ENABLED | CAP_CRYPTO_V2
+            if (
+                not pr
+                or len(pr) < 6
+                or pr[:3] != b"\x00TM"
+                or (pr[5] & want) != want
+            ):
+                print(
+                    f"[-] Step 10: Encrypted TERM_PROBE failed. "
+                    f"Buffer: {repr(pr)}",
+                    flush=True,
+                )
+                return False
+
+            # 3. Encrypted TERM_AUTH (AUTH_MODE_ENC_PASS = 0x03)
+            user_b = b"nextusr"
+            pass_b = b"NextPass99!"
+            auth_pl = (
+                bytes([sid, AUTH_MODE_ENC_PASS, len(user_b)])
+                + user_b
+                + bytes([len(pass_b)])
+                + pass_b
+            )
+            ar = _rpc_sec_term(tr, crypto, FNC_TERM_AUTH, auth_pl)
+            if not ar or ar[0] != TERM_OK or len(ar) < 10:
+                print(
+                    f"[-] Step 10: Encrypted TERM_AUTH failed. "
+                    f"Buffer: {repr(ar)}",
+                    flush=True,
+                )
+                return False
+
+            # 4. Encrypted TERM_OPEN + TERM_IO BASH round-trip
+            open_pl = (
+                bytes([sid, 80, 24, 5])
+                + b"xterm"
+                + bytes([OPEN_FLAG_RLE, MAX_RX_HBIOS])
+            )
+            op = _rpc_sec_term(tr, crypto, FNC_TERM_OPEN, open_pl)
+            if op != bytes([TERM_OK]):
+                print(
+                    f"[-] Step 10: Encrypted TERM_OPEN failed. "
+                    f"Buffer: {repr(op)}",
+                    flush=True,
+                )
+                return False
+
+            cmd = b"echo NEXTCPM_TERM_OK\n"
+            collected = bytearray()
+            io_r = _rpc_sec_term(
+                tr, crypto, FNC_TERM_IO, bytes([sid, len(cmd)]) + cmd
+            )
+            if io_r and len(io_r) >= 3 and io_r[0] == TERM_OK:
+                collected.extend(io_r[3:3 + io_r[2]])
+            deadline = time.monotonic() + 5.0
+            while (
+                time.monotonic() < deadline
+                and b"NEXTCPM_TERM_OK" not in collected
+            ):
+                io_r = _rpc_sec_term(tr, crypto, FNC_TERM_IO, bytes([sid, 0]))
+                if not io_r or len(io_r) < 3 or io_r[0] != TERM_OK:
+                    break
+                collected.extend(io_r[3:3 + io_r[2]])
+                if io_r[2] == 0:
+                    time.sleep(0.05)
+            if b"NEXTCPM_TERM_OK" not in collected:
+                print(
+                    f"[-] Step 10: PTY echo missing. "
+                    f"Buffer: {repr(bytes(collected[-200:]))}",
+                    flush=True,
+                )
+                return False
+
+            # 5. Encrypted TERM_CLOSE with CLOSE_FLAG_KEEP_CRYPTO (0x01)
+            cl = _rpc_sec_term(
+                tr, crypto, FNC_TERM_CLOSE, bytes([sid, CLOSE_FLAG_KEEP_CRYPTO])
+            )
+            if cl != bytes([TERM_OK]):
+                print(
+                    f"[-] Step 10: KEEP_CRYPTO close failed. "
+                    f"Buffer: {repr(cl)}",
+                    flush=True,
+                )
+                return False
+
+            # 6. Shell auth must be revoked (unauthed TERM_OPEN rejected)
+            op2 = _rpc_sec_term(tr, crypto, FNC_TERM_OPEN, open_pl)
+            if op2 != bytes([TERM_ERR_SESSION]):
+                print(
+                    f"[-] Step 10: Auth not revoked on KEEP_CRYPTO close. "
+                    f"Buffer: {repr(op2)}",
+                    flush=True,
+                )
+                return False
+
+            # 7. Crypto tunnel MUST remain alive for CPNETW (FNC_SEC_BDOS)
+            bd = _rpc_sec_bdos(tr, crypto, FNC_LOGIN, b"PASSWORD")
+            if bd != b"\x00":
+                print(
+                    f"[-] Step 10: CPNETW BDOS failed after TERM close. "
+                    f"Buffer: {repr(bd)}",
+                    flush=True,
+                )
+                return False
+
+            # 8. Re-login on same CryptoSession succeeds without re-keyex
+            ar2 = _rpc_sec_term(tr, crypto, FNC_TERM_AUTH, auth_pl)
+            if not ar2 or ar2[0] != TERM_OK:
+                print(
+                    f"[-] Step 10: Re-auth on kept crypto failed. "
+                    f"Buffer: {repr(ar2)}",
+                    flush=True,
+                )
+                return False
+
+            # 9. Legacy 1-byte TERM_CLOSE destroys crypto session completely
+            cl_all = _rpc_sec_term(tr, crypto, FNC_TERM_CLOSE, bytes([sid]))
+            if cl_all != bytes([TERM_OK]):
+                print(
+                    f"[-] Step 10: Legacy 1-byte close failed. "
+                    f"Buffer: {repr(cl_all)}",
+                    flush=True,
+                )
+                return False
+            after = _rpc_sec_term(tr, crypto, FNC_TERM_PROBE, b"TM\x01\x00")
+            if after is not None:
+                print(
+                    f"[-] Step 10: Session survived legacy 1-byte close! "
+                    f"Buffer: {repr(after)}",
+                    flush=True,
+                )
+                return False
+        finally:
+            tr.close()
+
+    print(
+        "[+] Step 10: NextCPM TERM.PRL encrypted PTY, CLOSE_FLAG_KEEP_CRYPTO "
+        "auth revocation, CPNETW continuity, and legacy close verified.",
+        flush=True,
+    )
+    return True
+
+
 def main() -> int:
     t0 = time.monotonic()
     if not step1_build_and_hygiene():
@@ -985,6 +1389,10 @@ def main() -> int:
         if not step7_git_probe_over_wifi(tmp_dir):
             return 1
         if not step8_gitnext_io_mode_and_resume(tmp_dir):
+            return 1
+        if not step9_stale_half_open_supersede(tmp_dir):
+            return 1
+        if not step10_encrypted_term_keep_crypto(tmp_dir):
             return 1
 
     elapsed = time.monotonic() - t0

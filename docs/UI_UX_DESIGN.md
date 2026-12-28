@@ -4026,6 +4026,17 @@ Notes:
   coalesces multi-byte SS3/CSI sequences and 96-byte paste bursts, and backs
   off idle polls (`40..500 ms`, instant wake on keypress) while host
   `_handle_io` coalesces PTY echo/prompt responses into the same RPC.
+- **ZX Spectrum Next (`SE_NEXT.COM` / NextCPM)**: `TERM.PRL` auto-detects
+  NextCPM at runtime via Host API `+82 == 0xC3`, switches to the Next ESP-01
+  WiFi UART (`$133B/$143B/$153B`), reuses `NEXTWIFI.COM`'s volatile `"GIT2"`
+  encrypted session cache via `TRAMP_FAR_PEEK` (closing the PTY with
+  `CLOSE_FLAG_KEEP_CRYPTO = 0x01` to revoke shell auth while keeping the shared
+  WiFi tunnel alive for `CPNETW.PRL`/`GITNEXT.COM`), locks WiFi I/O to
+  mandatory ChaCha20+HMAC encryption, maps physical **`EDIT` (`CS+1`)** to the
+  Local Escape Menu (while preserving `EXTEND+W` as literal `Ctrl+W`), enables
+  NextCPM ANSI compatibility mode (`ESC <` / `ESC[?2h`), and translates
+  unsupported VT100/DEC sequences (`ESC(X` stripped, `ESC 7/8 -> ESC[s/u`,
+  `ESC[?25l/h -> ESC f/e`, `ESC[?7h/l -> ESC[7h/l`).
 
 4. Configuration Modal (`[C]` Action 2, 50x10):
 ```text

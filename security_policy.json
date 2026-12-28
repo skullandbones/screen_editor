@@ -19,12 +19,12 @@
   "tests/hil/cpnet_term.py": {
    "rules": ["PYSEC-007"],
    "reason": "Invokes system libpam.so via ctypes for mandatory login auth.",
-   "sha256": "c9830796edb40216a204179aa48c45c6026c155a1e35c8ab092a33c0cd205e39"
+   "sha256": "71ffb76695da50cae8083d234858116d053ead15b281ba26fd921fd03efa53d1"
   },
   "tests/hil/serial_driver.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local HIL serial bridge and Next WiFi TCP listener.",
-   "sha256": "ef01788b54a800d6c1091d1affd88b8a2dc5facbab0c3c9be961ce2ddbbc8621"
+   "sha256": "521f0e7a3e17006fad50d88d6a62f7fe46bb7ba3ed1922a703265d19830d3c55"
   },
   "tests/hil/test_git_clone_hil.py": {
    "rules": ["PYSEC-004"],
@@ -161,7 +161,7 @@
   "tests/test_git_nex.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
-   "sha256": "ed343d311e9712bef09051981113772c6cc7c14046b787228da398be65d9605d"
+   "sha256": "b1e2f0a96dc63648b841b1ed54bcfb0713b9cd091f9f4e48c192ed3e2f2600a1"
   },
   "tests/test_linux_beautify_plugin.py": {
    "rules": ["PYSEC-011"],
