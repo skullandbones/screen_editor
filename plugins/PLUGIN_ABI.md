@@ -760,44 +760,65 @@ space into eight 8KB memory slots configured by NextRegs `0x50` through `0x57`.
 +------+----------------+---------+----------+---------------------------------+
 ```
 
-### 12.2 Mode 1 Hardware Paging Constraints
+### 12.2 Port `0x1FFD` Unlock & Dual-Mode MMU Banking
 
-1. **Non-Pageable Slots 0 and 1**:
-   In NextCPM Mode 1, ZEsarUX and ZX Spectrum Next hardware lock Slots 0 and 1
-   to CP/M system Pages 8 and 9. Writes to NextRegs `0x50` and `0x51` are
-   ignored by the hardware. Direct Far RAM transfers targeting Slot 1 fall
-   through directly into Local TPA RAM, overwriting resident editor code.
-2. **Safe Transfer & Execution Window (Slot 3)**:
-   Slot 3 (`0x6000..0x7FFF`) is fully pageable via NextReg `0x53`.
-   `NEXT_SYSBNKCPY` and `NEXT_BNKCALL` route Far RAM operations through Slot 3,
-   preserving Slot 0 (entry point), Slot 5 (stack pointer), and Slot 6
-   (line storage cache).
+1. **+3 All-RAM Override Unlock**:
+   NextCPM executes CP/M TPA Bank 1 in Spectrum `+3` All-RAM mode
+   (`Port 0x1FFD = 0x01`), which maps 8KB pages `0x00..0x07` across Slots
+   `0..7` and overrides NextRegs `0x50..0x57`. Clearing `Port 0x1FFD` to `0x00`
+   from resident Slot 5 (`>= 0xA000`, fixed Bank 2 page `0x05`) unlocks
+   NextRegs `0x50..0x57` so all four low slots (`0x0000..0x7FFF`) become fully
+   pageable while Slot 5 (`LOCAL_STACK` and Host API trampolines) and Common
+   Slots `6..7` (`0x06`, `0x07`) remain intact. Writing `Port 0x1FFD = 0x01`
+   restores CP/M TPA Bank 1 in a single `OUT` instruction.
+2. **Interrupt Discipline (`DI`)**:
+   All Far RAM execution runs with interrupts disabled (`DI`) so NextCPM's
+   50 Hz IM1 ISR cannot restore Bank 1 pages over an active Far RAM plugin.
+   Host API trampolines (`NEXT_BNKSEL`) restore TPA Bank 1 and enable `EI`
+   before entering host routines, BDOS, or BIOS, then re-disable interrupts
+   and remap the active plugin before returning.
+3. **Dual-Mode Dispatch**:
+   - **4K / 8K Far Plugins** (`CAP_SIZE_4K` / `CAP_SIZE_8K`, bit 7 of
+     `HDR_CAPABILITIES_LO == 0` or sub-allocated): relocated at load time to
+     Slot 3 (`0x6100..0x7FFF`) via `NEXT_RELOCATE_FAR_PRL` while Slots `0..2`
+     remain mapped to TPA pages `0x00..0x02`.
+   - **16K / 32K Far Plugins** (`CAP_SIZE_16K` / `CAP_SIZE_32K`, `BASE_PAGE=0`
+     and bit 7 of `HDR_CAPABILITIES_LO == 1`, e.g. `FILEMGR.PRL`): loaded
+     un-relocated across all four 8KB pages of their dedicated Far RAM bank
+     and mapped into Slots `0..3` (`0x0000..0x7FFF`) via
+     `NEXT_MAP_SLOTS03_BANK_A` to execute natively at `0x0100..0x7FFF`.
 
 ### 12.3 Far RAM Plugin Execution (`NEXT_BNKCALL`)
 
-When invoking a Far RAM plugin (e.g. `NEXTFS.PRL`):
-1. **Physical Page Calculation**:
-   Calculated from plugin bank `A` and entry page offset `H`:
-   $$\text{Page} = \text{NEXT\_FAR\_RAM\_BASE} + (A \times 4) + (H \gg 5)$$
-2. **Slot 3 Mapping**:
-   NextReg `0x53` maps the target physical 8KB page into Slot 3.
-3. **Execution Origin**:
-   The entry address is adjusted into Slot 3 (`AND 01FH; OR 060H`), executing
-   from base `0x6100`.
-4. **Context Restoration**:
-   Upon plugin completion, NextReg `0x53` restores default CP/M Page 11.
+When invoking a Far RAM plugin on `SE_NEXT.COM`:
+1. **Nested State Preservation**:
+   `NEXT_BNKCALL` pushes the active 2-byte banking state
+   `(NEXT_CURRENT_SLOT3_FAR_PAGE, NEXT_ACTIVE_IS_32K)` (stored in Slot 5
+   Common RAM) onto `LOCAL_STACK`, enabling nested calls such as 32K
+   `FILEMGR.PRL` -> `TRAMP_VFS_EXEC` -> 8K `NEXTFS.PRL`.
+2. **Physical Page & Mode Detection**:
+   Computes the entry 8KB page
+   `NEXT_FAR_RAM_BASE + (A * 4) + (H >> 5)` and maps it into Slot 3 to inspect
+   `HDR_CAPABILITIES_LO` (`0x601C`) when `H == 0x01`:
+   - Bit 7 clear (4K/8K): records `NEXT_CURRENT_SLOT3_FAR_PAGE` with
+     `NEXT_ACTIVE_IS_32K = 0` and adjusts entry `HL` into Slot 3 (`0x6100`).
+   - Bit 7 set (16K/32K): sets `NEXT_ACTIVE_IS_32K = 1`, maps all four 8KB
+     pages of Bank `A` into Slots `0..3` (`NEXT_MAP_SLOTS03_BANK_A`), and
+     invokes `HL = IX` (`0x0100 + action * 3`) natively.
+3. **Context Restoration**:
+   Upon completion, `NEXT_BNKCALL` pops the outer banking state, restores TPA
+   Bank 1 via `Port 0x1FFD = 0x01`, enables `EI`, and preserves `AF/BC/DE/HL`.
 
 ### 12.4 Resident Slot 0 Relocation (`NEXT_RELOCATE_FAR_PRL`)
 
-Because the plugin loader (`LOAD_PLUGIN_BY_NAME`) executes from Page 11
-in Slot 3, mapping Slot 3 to Far RAM within `plugin_mgr.asm` would instantly
-unmap the loader code mid-execution. Relocation is therefore delegated to
-`NEXT_RELOCATE_FAR_PRL` in Slot 0 (`0x00EC`):
-- Executes from resident Slot 0 (Page 8), unaffected by Slot 3 mapping.
-- Maps the plugin Far RAM page into Slot 3 via NextReg `0x53`.
-- Applies CP/M 3 PRL relocation bitmask with bias `0x60` directly to the
-  code payload at `0x6100`.
-- Restores Page 11 into Slot 3 before returning to `plugin_mgr.asm`.
+For 4K/8K Far-only `.PRL` plugins, because `LOAD_PLUGIN_BY_NAME` executes in
+Slot 3, relocation is delegated to `NEXT_RELOCATE_FAR_PRL` in Slot 0:
+- Executes from resident Slot 0 (Page 0), unaffected by Slot 3 mapping.
+- Maps the plugin Far RAM page into Slot 3 via `NEXT_MAP_SLOT3_PAGE_A`.
+- Applies the CP/M 3 PRL relocation bitmask with bias `0x60` to `0x6100`.
+- Restores TPA Bank 1 before returning to `plugin_mgr.asm`.
+16K/32K Far plugins (`LOAD_SIZE_CLASS >= 2`) skip both trailing bitmap loading
+and relocation, running directly from `0x0100` in Slots `0..3`.
 
 ### 12.5 NextCPM BIOS USERF Inter-Mode Call Gate
 
@@ -810,10 +831,10 @@ NextCPM BIOS Function 30 (USERF subfunction `C=1`) via `TRAMP_NEXTCPM_USERF`:
   execute with interrupts enabled (`EI`). Low-level NextZXOS SD card SPI
   drivers rely on 50 Hz timer interrupts to service transfer completion;
   disabling interrupts causes an indefinite spin-wait loop.
-- **Slot 3 Page Persistence**: Because NextCPM BIOS restores default CP/M
-  pages upon return, `TRAMP_NEXTCPM_USERF` re-maps the active Far RAM page
-  stored in `NEXT_CURRENT_SLOT3_FAR_PAGE` into Slot 3 before returning to
-  the plugin caller.
+- **Dual-Mode Far RAM Restoration**: Because NextCPM BIOS restores default
+  CP/M pages upon return, `TRAMP_NEXTCPM_USERF` disables interrupts (`DI`) and
+  restores either Slots `0..3` (when `NEXT_ACTIVE_IS_32K == 1`) or Slot 3
+  (`NEXT_CURRENT_SLOT3_FAR_PAGE`) before returning to the plugin caller.
 
 
 

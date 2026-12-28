@@ -817,8 +817,14 @@ LPBN_CALC_PAYLOAD:
 	OR E
 	JR NZ,LPBN_PAYLOAD_OVL
 
-	; If purely Far RAM execution (no TPA), skip trailing bitmap
-	IFNDEF TARGET_NEXT_CPM
+	; Skip trailing PRL bitmap when executing un-relocated at 0x0100:
+	; - RomWBW: all Far-only plugins (bit 0 == 0)
+	; - NextCPM: 16K/32K Far plugins (LOAD_SIZE_CLASS >= 2, Slots 0..3)
+	IFDEF TARGET_NEXT_CPM
+	LD A,(LOAD_SIZE_CLASS)
+	CP 2
+	JR NC,LPBN_PAYLOAD_OVL
+	ELSE
 	LD A,(LINE_STORAGE + 4096 + 28)
 	BIT 0,A
 	JR Z,LPBN_PAYLOAD_OVL
@@ -967,8 +973,11 @@ LPBN_SECTOR_LOOP:
 LPBN_SECTOR_EOF:
 LPBN_SECTORS_DONE:
 	IFDEF TARGET_NEXT_CPM
-	; Compute physical page for (LOAD_FAR_BANK, LOAD_BASE_PAGE) and
-	; relocate Far-only PRL payload to Slot 3 (0x6100) using Far header.
+	; 16K/32K plugins execute natively at 0x0100 in Slots 0..3 (no reloc).
+	; 4K/8K Far-only plugins relocate to Slot 3 (0x6100).
+	LD A,(LOAD_SIZE_CLASS)
+	CP 2
+	JR NC,LPBN_NEXT_NO_RELOC
 	LD A,(LOAD_FAR_BANK)
 	ADD A,A
 	ADD A,A
@@ -981,6 +990,7 @@ LPBN_SECTORS_DONE:
 	ADD A,C
 	ADD A,NEXT_FAR_RAM_BASE_PAGE
 	CALL NEXT_RELOCATE_FAR_PRL
+LPBN_NEXT_NO_RELOC:
 	ENDIF
 	; Files opened read-only must not be closed via BDOS 16; doing so
 	; triggers BDOS invalid drive errors on CP/M 3 (NextCPM).
@@ -2524,6 +2534,20 @@ VFS_EXEC_REQUEST:
 	JR NZ,VER_ROUTE_CPNET
 	CALL VFS_FIND_PLUGIN
 	JR NC,VER_HAVE_FAT
+	IFDEF TARGET_NEXT_CPM
+	LD A,(VFS_REQ_CMD)
+	OR A
+	JR NZ,VER_NO_FAT
+	LD A,(PLUGIN_CUR_SLOT)
+	PUSH AF
+	CALL ENSURE_VFS_PLUGIN_LOADED
+	POP BC
+	LD A,B
+	LD (PLUGIN_CUR_SLOT),A
+	CALL VFS_FIND_PLUGIN
+	JR NC,VER_HAVE_FAT
+VER_NO_FAT:
+	ENDIF
 	LD A,0FFH			; VFS_STAT_UNSUPPORTED
 	JP VER_ERR_STAT
 VER_HAVE_FAT:
