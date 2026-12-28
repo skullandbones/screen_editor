@@ -83,6 +83,12 @@ NATIVE_PATH_BUF		EQU	NEXT_ESX_PATH_BUF	; 64 bytes
 ;   Follows CP/M BDOS calling convention.
 ;------------------------------------------------------------------------------
 NATIVE_BDOS_ENTRY:
+	PUSH IX
+	CALL NATIVE_BDOS_DISPATCH
+	POP IX
+	RET
+
+NATIVE_BDOS_DISPATCH:
 	LD A,C
 	CP 26				; BDOS 26: Set DMA Address
 	JR Z,NBDOS_SET_DMA
@@ -119,21 +125,32 @@ NATIVE_BDOS_ENTRY:
 	CP 18				; BDOS 18: Search Next
 	JP Z,NBDOS_SEARCH_NEXT
 	CP 2				; BDOS 2: Console Output
-	JR Z,NBDOS_CON_OUT
+	JP Z,NBDOS_CON_OUT
 	CP 6				; BDOS 6: Direct Console I/O
-	JR Z,NBDOS_CON_DIRECT
+	JP Z,NBDOS_CON_DIRECT
 	CP 9				; BDOS 9: Print String '$'
-	JR Z,NBDOS_PRINT_STR
+	JP Z,NBDOS_PRINT_STR
 	CP 11				; BDOS 11: Console Status
-	JR Z,NBDOS_CON_STATUS
+	JP Z,NBDOS_CON_STATUS
 	CP 1				; BDOS 1: Console Input
-	JR Z,NBDOS_CON_IN
+	JP Z,NBDOS_CON_IN
 	XOR A
 	RET
 
 ; Console Handlers
 NBDOS_SET_DMA:
+	; Remap legacy CP/M default DMA (0x0080, 48K ROM on SE.NEX) to RAM buf
+	PUSH DE
+	LD A,D
+	OR A
+	JR NZ,NSDMA_STORE
+	LD A,E
+	CP 080H
+	JR NZ,NSDMA_STORE
+	LD DE,DEFAULT_DMA_BUF
+NSDMA_STORE:
 	LD (NATIVE_DMA_ADDR),DE
+	POP DE
 	XOR A
 	RET
 
@@ -185,7 +202,37 @@ NBDOS_VERSION:
 	RET
 
 NBDOS_LOGIN_VEC:
-	LD HL,0001H			; Drive A logged in
+	; Probe mounted NextZXOS drives A..P into 16-bit CP/M login vector HL
+	PUSH BC
+	PUSH DE
+	CALL NATIVE_INIT_DRIVE
+	LD HL,0
+	LD DE,0001H			; Bit mask for current drive (0..15)
+	LD B,1				; 1-based drive index (1=A .. 16=P)
+NLV_LOOP:
+	LD A,B
+	CALL NATIVE_CHECK_DRIVE_EXISTS
+	JR C,NLV_NEXT
+	LD A,L
+	OR E
+	LD L,A
+	LD A,H
+	OR D
+	LD H,A
+NLV_NEXT:
+	SLA E
+	RL D
+	INC B
+	LD A,B
+	CP 17
+	JR C,NLV_LOOP
+	LD A,H
+	OR L
+	JR NZ,NLV_DONE
+	LD HL,0004H			; Fallback: Drive C:
+NLV_DONE:
+	POP DE
+	POP BC
 	RET
 
 NBDOS_CON_OUT:
@@ -412,11 +459,11 @@ NBDOS_OPEN_FILE:
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPEN
-	JR NC,NOF_OK
-	; Fallback for .OVL / .PRL in launch directory (NEXT_BOOT_CWD)
+	JP NC,NOF_OK
+	; Fallback for .OVL / .PRL / .CFG in launch directory (NEXT_BOOT_CWD)
 	POP DE
 	PUSH DE
-	CALL NATIVE_IS_OVL_OR_PRL_FCB
+	CALL NATIVE_IS_APP_ASSET_FCB
 	JR NC,NOF_FAIL
 	LD A,(NEXT_BOOT_CWD)
 	OR A
@@ -444,8 +491,25 @@ NOF_FB_CAT:
 	POP DE
 	PUSH DE
 	CALL FCB_TO_PATH
-	LD IX,NATIVE_PATH_BUF
+	; Extract optional "X:" drive prefix so F_OPEN works across drives
+	LD HL,NATIVE_PATH_BUF
+	INC HL
+	LD A,(HL)
+	DEC HL
+	CP ':'
+	JR NZ,NOF_FB_CUR_DRV
+	LD A,(HL)
+	CALL TO_UPPER
+	SUB 'A' - 1			; 1..16
+	CALL NATIVE_DRIVE_TO_ESX
+	INC HL
+	INC HL				; Skip "X:"
+	JR NOF_FB_OPEN
+NOF_FB_CUR_DRV:
 	LD A,ESX_DRIVE_CURRENT
+NOF_FB_OPEN:
+	PUSH HL
+	POP IX
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	CALL NEXT_ESX_CALL
 	DEFB ESX_SYS_F_OPEN
@@ -455,43 +519,47 @@ NOF_FAIL:
 	LD A,0FFH			; Not found
 	RET
 
-; Return Carry=1 if FCB at DE has extension OVL or PRL (preserves DE)
-NATIVE_IS_OVL_OR_PRL_FCB:
+; Return Carry=1 if FCB at DE has extension OVL, PRL, or CFG (preserves DE)
+NATIVE_IS_APP_ASSET_FCB:
+	PUSH BC
+	PUSH DE
 	PUSH HL
 	LD HL,9
 	ADD HL,DE
-	LD A,(HL)
-	CP 'O'
-	JR NZ,NIOP_PRL
+	EX DE,HL			; DE = FCB+9
+	LD HL,NATIVE_ASSET_EXTS
+	LD B,3
+NIAA_EXT_LP:
+	PUSH DE
+	LD C,3
+NIAA_CH_LP:
+	LD A,(DE)
+	CP (HL)
+	JR NZ,NIAA_NEXT
+	INC DE
 	INC HL
-	LD A,(HL)
-	CP 'V'
-	JR NZ,NIOP_NO
-	INC HL
-	LD A,(HL)
-	CP 'L'
-	JR NZ,NIOP_NO
+	DEC C
+	JR NZ,NIAA_CH_LP
+	POP DE
 	POP HL
+	POP DE
+	POP BC
 	SCF
 	RET
-NIOP_PRL:
-	CP 'P'
-	JR NZ,NIOP_NO
+NIAA_NEXT:
 	INC HL
-	LD A,(HL)
-	CP 'R'
-	JR NZ,NIOP_NO
-	INC HL
-	LD A,(HL)
-	CP 'L'
-	JR NZ,NIOP_NO
+	DEC C
+	JR NZ,NIAA_NEXT
+	POP DE
+	DJNZ NIAA_EXT_LP
 	POP HL
-	SCF
-	RET
-NIOP_NO:
-	POP HL
+	POP DE
+	POP BC
 	OR A
 	RET
+
+NATIVE_ASSET_EXTS:
+	DB	"OVLPRLCFG"
 
 NOF_OK:
 	POP DE
@@ -1150,10 +1218,107 @@ NSF_MATCH_NEXT:
 	INC DE
 	DJNZ NSF_MATCH_LOOP
 NSF_MATCH_OK:
+	; For regular files (DMA+12 bit 4 == 0), populate CP/M EX(+12) & RC(+15)
+	; from esxDOS F_READDIR 32-bit size so FILEMGR.PRL displays real KB.
+	LD HL,(NATIVE_DMA_ADDR)
+	LD BC,12
+	ADD HL,BC
+	BIT 4,(HL)
+	JR NZ,NSF_RET_OK
+	CALL NATIVE_FILL_DIR_SIZE
+NSF_RET_OK:
 	POP BC
 	POP DE
 	POP HL
 	XOR A
+	RET
+
+; Populate CP/M EX (+12, 0..15 keeping bit 4 clear) & RC (+15, 0..128)
+; from esxDOS F_READDIR 32-bit size after NUL-terminated name + 4B date/time
+NATIVE_FILL_DIR_SIZE:
+	LD HL,NEXT_DIR_ENTRY_BUF + 1
+NFDS_SCAN_NUL:
+	LD A,(HL)
+	INC HL
+	OR A
+	JR NZ,NFDS_SCAN_NUL
+	LD DE,4				; Skip 2B DOS time + 2B DOS date
+	ADD HL,DE
+	LD E,(HL)			; Size byte 0
+	INC HL
+	LD D,(HL)			; Size byte 1
+	INC HL
+	LD C,(HL)			; Size byte 2
+	INC HL
+	LD A,(HL)			; Size byte 3
+	OR A
+	JR NZ,NFDS_CLAMP
+	LD A,C
+	CP 4				; >= 256 KB?
+	JR NC,NFDS_CLAMP
+	OR D
+	OR E
+	RET Z				; 0-byte file: EX=0, RC=0
+	; Add 127 to C:D:E to round up to 128-byte CP/M records
+	LD HL,127
+	ADD HL,DE
+	EX DE,HL
+	JR NC,NFDS_NOC
+	INC C
+NFDS_NOC:
+	; Shift C:D:E right by 7 -> B = recs_hi, A = recs_lo
+	LD A,E
+	RLCA
+	AND 01H
+	LD B,A
+	LD A,D
+	ADD A,A
+	OR B
+	LD E,A				; E = recs_lo
+	LD A,D
+	RLCA
+	AND 01H
+	LD B,A
+	LD A,C
+	ADD A,A
+	OR B
+	LD D,A				; D = recs_hi
+	; EX = (D << 1) | (E >> 7), RC = E & 0x7F
+	LD A,E
+	AND 07FH
+	LD C,A				; C = RC (0..127)
+	LD A,E
+	RLCA
+	AND 01H
+	LD B,A
+	LD A,D
+	ADD A,A
+	OR B				; A = EX
+	LD B,A
+	LD A,C
+	OR A
+	JR NZ,NFDS_CHK_CLAMP
+	LD A,B
+	OR A
+	JR Z,NFDS_CHK_CLAMP
+	DEC B
+	LD C,128
+NFDS_CHK_CLAMP:
+	LD A,B
+	CP 16
+	JR C,NFDS_WRITE
+NFDS_CLAMP:
+	LD B,15				; Clamp EX=15 (keeps bit 4 clear!)
+	LD C,128
+NFDS_WRITE:
+	LD HL,(NATIVE_DMA_ADDR)
+	LD DE,12
+	ADD HL,DE
+	LD (HL),B			; DMA+12 = EX
+	INC HL
+	INC HL
+	INC HL
+	LD (HL),C			; DMA+15 = RC
 	RET
 
 NSF_NO_MATCH:

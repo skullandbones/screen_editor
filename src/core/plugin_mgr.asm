@@ -992,6 +992,12 @@ LPBN_SECTORS_DONE:
 	CALL NEXT_RELOCATE_FAR_PRL
 LPBN_NEXT_NO_RELOC:
 	ENDIF
+	IFDEF TARGET_NEXT_NATIVE
+	; Release NextZXOS esxDOS file handle (4-slot handle table)
+	LD DE,PLUGIN_FCB
+	LD C,16				; BDOS Close File
+	CALL BDOS_ENTRY
+	ENDIF
 	; Files opened read-only must not be closed via BDOS 16; doing so
 	; triggers BDOS invalid drive errors on CP/M 3 (NextCPM).
 	; Restore BDOS user area to PLUGIN_ORIG_USER
@@ -1000,7 +1006,7 @@ LPBN_NEXT_NO_RELOC:
 	LD C,32
 	CALL BDOS_ENTRY
 
-	LD DE,0080H
+	LD DE,DEFAULT_DMA
 	LD C,26
 	CALL BDOS_ENTRY
 
@@ -1042,7 +1048,7 @@ LPBN_CLEANUP_FAIL:
 	LD C,32
 	CALL BDOS_ENTRY
 
-	LD DE,0080H
+	LD DE,DEFAULT_DMA
 	LD C,26
 	CALL BDOS_ENTRY
 	POP AF
