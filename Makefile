@@ -249,7 +249,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
 	se-next-native hello-nex test-next demo-next plugins plugins-linux \
-	git-com next-wifi crc32-com \
+	git-com git-nex next-wifi crc32-com \
 	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	check-security check-repo-security \
@@ -681,7 +681,22 @@ GIT.COM: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc \
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
 
-next-wifi: NEXTWIFI.COM CPNETW.COM GITNEXT.COM
+next-wifi: NEXTWIFI.COM CPNETW.COM GITNEXT.COM GIT.NEX
+
+git-nex: GIT.NEX
+
+GIT.NEX: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc \
+         tools/git_cpm/gen_git_version.py tools/git_nex/git_nex_hal.asm \
+         tools/git_nex/git_nex_wifi.asm \
+         src/hal/next_native/hal_next_esx_tramp.asm \
+         src/hal/next_native/hal_next_keyboard.asm \
+         tools/next_hello/font8x8.inc tools/build_nex.py
+	@python3 tools/git_cpm/gen_git_version.py
+	@echo "==> Assembling GIT.NEX (NextZXOS Native WiFi Git client)..."
+	$(Z80ASM) -DTARGET_NEXT_CPM -DTARGET_NEXT_NATIVE -b -m -s \
+		-o=GIT_NEX.BIN tools/git_cpm/git.asm
+	python3 tools/build_nex.py --bin GIT_NEX.BIN --map GIT_NEX.map \
+		--out GIT.NEX
 
 NEXTWIFI.COM: tools/next_wifi/nextwifi.asm tools/next_wifi/next_uart.inc \
               tools/cpnet_crypto/cpnet_crypto.inc
@@ -1244,7 +1259,8 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) $(TARGET_NEXT_HELLO) \
-		SE.nex GIT.COM CRC32.COM NEXTWIFI.COM CPNETW.COM GITNEXT.COM \
+		SE.nex GIT.COM GIT.NEX GIT_NEX.BIN GIT_NEX.map GIT_NEX.sym \
+		CRC32.COM NEXTWIFI.COM CPNETW.COM GITNEXT.COM \
 		GREP.COM GREP.map GREP_BSS.bin \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
