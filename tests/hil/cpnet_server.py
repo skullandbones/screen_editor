@@ -252,23 +252,46 @@ def send_packet(
     """Transmits a CP/NET packet with ENQ/ACK handshake and NAK retries."""
     hdr = encode_header(pkt)
     body = encode_body(pkt.payload)
+    start_gen = getattr(transport, "conn_gen", None)
+
+    def _peer_lost() -> bool:
+        if start_gen is None:
+            return False
+        if getattr(transport, "conn_gen", None) != start_gen:
+            return True
+        return not getattr(transport, "has_client", True)
+
     for attempt in range(retries):
+        if _peer_lost():
+            return False
         transport.write_all(bytes([ENQ]))
+        if _peer_lost():
+            return False
         ack = transport.read_exact(1, timeout)
+        if _peer_lost():
+            return False
         if not ack or ack[0] != ACK:
             if verbose:
                 print(f"    [TX try {attempt}] ENQ->{ack!r}", flush=True)
             continue
 
         transport.write_all(hdr)
+        if _peer_lost():
+            return False
         ack = transport.read_exact(1, timeout)
+        if _peer_lost():
+            return False
         if not ack or ack[0] != ACK:
             if verbose:
                 print(f"    [TX try {attempt}] HDR->{ack!r}", flush=True)
             continue
 
         transport.write_all(body)
+        if _peer_lost():
+            return False
         ack = transport.read_exact(1, timeout)
+        if _peer_lost():
+            return False
         if ack and ack[0] == ACK:
             return True
         if verbose:
@@ -287,6 +310,16 @@ def recv_packet(
     first = transport.read_exact(1, poll_timeout)
     if not first:
         return None
+    start_gen = getattr(transport, "conn_gen", None)
+
+    def _same_peer() -> bool:
+        if start_gen is None:
+            return True
+        return (
+            getattr(transport, "conn_gen", None) == start_gen
+            and getattr(transport, "has_client", True)
+        )
+
     if first[0] != ENQ:
         if verbose:
             print(f"  [CP/NET] [RX] ignored non-ENQ byte: 0x{first[0]:02X}",
@@ -294,6 +327,8 @@ def recv_packet(
         return None
 
     transport.write_all(bytes([ACK]))
+    if not _same_peer():
+        return None
 
     hdr = transport.read_exact(7, byte_timeout)
     if (not hdr or len(hdr) != 7 or hdr[0] != SOH
@@ -303,10 +338,13 @@ def recv_packet(
             tag = "<timeout>" if hdr is None else raw_hdr.hex()
             print(f"  [CP/NET] [RX] bad header ({len(raw_hdr)}B): {tag}",
                   flush=True)
-        transport.write_all(bytes([NAK]))
+        if _same_peer():
+            transport.write_all(bytes([NAK]))
         return None
 
     transport.write_all(bytes([ACK]))
+    if not _same_peer():
+        return None
     fmt, did, sid, fnc, siz = hdr[1], hdr[2], hdr[3], hdr[4], hdr[5]
     payload_len = siz + 1
 
@@ -322,17 +360,21 @@ def recv_packet(
                 tag = "<timeout>" if body is None else raw_body.hex()
             print(f"  [CP/NET] [RX] bad body ({len(raw_body)}/"
                   f"{payload_len + 4}B) fnc=0x{fnc:02X}: {tag}", flush=True)
-        transport.write_all(bytes([NAK]))
+        if _same_peer():
+            transport.write_all(bytes([NAK]))
         return None
 
     if not verify_checksum(body[:-2], body[-2]):
         if verbose:
             print(f"  [CP/NET] [RX] body checksum mismatch fnc=0x{fnc:02X}",
                   flush=True)
-        transport.write_all(bytes([NAK]))
+        if _same_peer():
+            transport.write_all(bytes([NAK]))
         return None
 
     transport.write_all(bytes([ACK]))
+    if not _same_peer():
+        return None
     payload = body[1:1 + payload_len]
     return CpnetPacket(fmt=fmt, did=did, sid=sid, fnc=fnc, payload=payload)
 

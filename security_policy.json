@@ -24,7 +24,7 @@
   "tests/hil/serial_driver.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local HIL serial bridge and Next WiFi TCP listener.",
-   "sha256": "ef01788b54a800d6c1091d1affd88b8a2dc5facbab0c3c9be961ce2ddbbc8621"
+   "sha256": "521f0e7a3e17006fad50d88d6a62f7fe46bb7ba3ed1922a703265d19830d3c55"
   },
   "tests/hil/test_git_clone_hil.py": {
    "rules": ["PYSEC-004"],
