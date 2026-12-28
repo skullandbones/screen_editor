@@ -314,6 +314,32 @@ def step1_build_and_hygiene() -> bool:
                         flush=True,
                     )
                     return False
+            # Verify NextCPM ULA keyboard matrix translation for GITNEXT -I
+            # command history (Up/Down/Left/Right) and commit editor keys.
+            ula_probes = (
+                b"\x01\xfe\xfb\xed\x78",  # LD BC,0FBFEH ; IN A,(C) ('E'/Up)
+                b"\x01\xfe\xfe\xed\x78",  # LD BC,0FEFEH ; IN A,(C) ('X'/Dn)
+                b"\x01\xfe\xfd\xed\x78",  # LD BC,0FDFEH ; IN A,(C) ('A'/Lt)
+                b"\x01\xfe\xef\xed\x78",  # LD BC,0EFFEH ; IN A,(C) ('6'/'7')
+            )
+            for probe in ula_probes:
+                if probe not in blob:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM missing NextCPM ULA key "
+                        f"probe {probe.hex()}.",
+                        flush=True,
+                    )
+                    return False
+            # Verify LOCAL_STACK (LD SP,LOCAL_STACK at offset 4) <= 0xCFC0
+            if len(blob) >= 7 and blob[4] == 0x31:
+                gn_stack = blob[5] | (blob[6] << 8)
+                if gn_stack > 0xCFC0:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM LOCAL_STACK "
+                        f"0x{gn_stack:04X} exceeds 0xCFC0.",
+                        flush=True,
+                    )
+                    return False
 
     print(
         "[+] Step 1: NEXTWIFI.COM, CPNETW.COM, GITNEXT.COM, and 8KB "
