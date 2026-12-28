@@ -226,6 +226,23 @@ def step1_build_and_hygiene() -> bool:
                 flush=True,
             )
             return False
+        if rel == "GITNEXT.COM":
+            for ui_marker in (b"\x1bf\x00", b"\x1be\x00"):
+                if ui_marker not in blob:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM missing NextCPM cursor "
+                        f"marker {ui_marker!r}.",
+                        flush=True,
+                    )
+                    return False
+            for bad_esc in (b"\x1b[?25l", b"\x1b[?25h"):
+                if bad_esc in blob:
+                    print(
+                        f"[-] Step 1: GITNEXT.COM must use NextCPM ESC f/e, "
+                        f"not unsupported DEC {bad_esc!r}.",
+                        flush=True,
+                    )
+                    return False
         if rel == "NEXTWIFI.COM":
             for marker in (b"AT+UART_CUR=", b"230400", b"460800", b"921600"):
                 if marker not in blob:
