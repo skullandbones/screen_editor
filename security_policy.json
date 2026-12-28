@@ -158,6 +158,11 @@
    "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
    "sha256": "3308cbffceeadef037bb0beb5a80fef5d9afe83edf1dc81f469ef2e447e17308"
   },
+  "tests/test_git_nex.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "ed343d311e9712bef09051981113772c6cc7c14046b787228da398be65d9605d"
+  },
   "tests/test_linux_beautify_plugin.py": {
    "rules": ["PYSEC-011"],
    "reason": "pty.fork() child launches se-linux via os.execl.",
