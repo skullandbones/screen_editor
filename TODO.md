@@ -5008,6 +5008,51 @@ have been resolved and archived.
         both top (`Official System Distribution`, `|Title |Version|`,
         `Contributor Requests`) and EOF (`Garry Lancaster`, `SpecNext Ltd`)
         lines via `Ctrl+G` with zero LFN leakage.
+  - [x] **Bug 2.2.40: `FILEMGR.PRL` Cannot Change Right Destination Pane to
+    NextZXOS VFS/CPNET Drives (`[L]` Overwrites Left Source Pane) [FIXED]**:
+    - *Hardware / Platform*: ZX Spectrum Next / NextCPM (`SE_NEXT.COM` +
+      `FILEMGR.PRL` + `NEXTFS.PRL`) and RomWBW (`SE.COM` + `FILEMGR.PRL`).
+    - *Reference*: `plugins/filemgr.asm` (`SRC_STATE_BLK`, `DST_STATE_BLK`,
+      `SWAP_SRC_DST_STATE`, `SCAN_DST_DIR`, `DISPATCH_ACTIVE_PANE`,
+      `RENDER_ALL`, `RENDER_TREE_CELL`, `ACT_ENTER`, `ACT_LOG_DRIVE`,
+      `TRY_ACTIVATE_CPNET`, `VFS_COPY_TO_CPM`, `PARSE_COPY_TARGET`);
+      `tests/test_nextcpm_filemgr.py` (Step 4).
+    - *Symptom*: On real ZX Spectrum Next hardware under `SE_NEXT.COM`, moving
+      focus to the right Destination pane (`Pane:Dst`) and attempting to log
+      `C:`, `D:`, `M:`, `VFS`, or `CPNET` via `[L]` — or selecting `C:/` /
+      `CPNET:/` from the Tree pane, or pressing `[X]` to swap panes — failed to
+      change the Destination pane drive and instead overwrote the left Source
+      pane while snapping focus back to `Pane:Src`.
+    - *Root Cause*:
+      1. `IN_VFS_MODE`, `VFS_UNIT`, and `VFS_PATH` were stored as single global
+         variables bound exclusively to the left Source pane, while
+         `SRC_STATE_BLK` / `DST_STATE_BLK` only held 13 CP/M-only bytes.
+      2. `ACT_LOG_DRIVE` (`ALD_VFS_GO`), `ACT_ENTER` (`0xFF` / `0xFE`), and
+         `TRY_ACTIVATE_CPNET` ignored `ACTIVE_PANE == 2` / `LAST_FILE_PANE == 2`
+         and unconditionally wrote `IN_VFS_MODE` + `ACTIVE_PANE = 1`.
+      3. `RENDER_ALL` Segment 3 and `RA_ST_DST` always rendered CP/M
+         `Dst:<D><U>:` headers, `AE_FILE_PANE` bypassed `DISPATCH_ACTIVE_PANE`,
+         and `SWAP_SRC_DST_STATE` only swapped 13 CP/M bytes.
+    - *Resolution*:
+      - Expanded `SRC_STATE_BLK` and `DST_STATE_BLK` symmetrically to 79 bytes
+        (`PANE_STATE_LEN`), embedding per-pane `VFS_MODE`, `VFS_UNIT`, and
+        64-byte `VFS_PATH` in both panes plus `VFS_DEF_UNIT` for the Tree node
+        (commit `1f8b386`, `FILEMGR.PRL v1.4.11`).
+      - Added `IS_TARGET_PANE_DST` and `GET_ACTIVE_VFS_MODE` helpers so `[L]og`,
+        Tree `Enter`, `TRY_ACTIVATE_CPNET`, and Tree `>` markers target the
+        active pane (`Src` or `Dst`) symmetrically without overwriting the peer
+        pane.
+      - Updated `RENDER_ALL` Dest header/status bar to show `Dst:C:/`,
+        `Dst:VFS:/`, and `Dst:CPNET:/`, routed File Pane `Enter` through
+        `DISPATCH_ACTIVE_PANE`, routed `VFS_COPY_TO_CPM` exits through
+        `ACM_RESTORE_EXIT`, and guarded `PARSE_COPY_TARGET` against NextCPM
+        BDOS writes to `C:`/`D:`/`M:`.
+      - Extended `tests/test_nextcpm_filemgr.py` Step 4 (commit `9268f39`) on
+        headless ZEsarUX TBBlue NextCPM (`271.71s`, 7/7 PASS) verifying Right
+        Arrow -> `Pane:Dst`, `[L]og C:` -> `Dst:C:/` with `Src:A0:` intact,
+        `Dst:C:/00DIR` descent, and `[X]` swap, plus full RomWBW regression
+        (`test_filemgr_cpm.py`, `test_filemgr_vfs.py`,
+        `test_filemgr_cpnet_emu.py` all PASS).
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and
