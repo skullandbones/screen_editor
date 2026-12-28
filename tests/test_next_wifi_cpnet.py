@@ -13,6 +13,8 @@ Validates:
   Step 5: Peer TCP disconnect and auto-reconnect on the same TcpListenTransport.
   Step 6: Optional 32-byte mutual-auth PSK (mismatch rejected, match succeeds).
   Step 7: Encrypted FNC_GIT_PROBE over listen:// TCP (--enable-git).
+  Step 8: GITNEXT forced-crypto IO mode and token resume over listen:// TCP.
+  Step 9: Stale/half-open TCP client supersede (idle, mid-RX, and mid-TX).
 """
 
 import os
@@ -982,6 +984,167 @@ def step8_gitnext_io_mode_and_resume(tmp_dir: str) -> bool:
     return True
 
 
+def step9_stale_half_open_supersede(tmp_dir: str) -> bool:
+    print(
+        "[*] Step 9: Testing half-open zombie TCP supersede without restart...",
+        flush=True,
+    )
+    root_s = os.path.join(tmp_dir, "root_supersede")
+    os.makedirs(root_s, exist_ok=True)
+    host_id = os.path.join(tmp_dir, "host_supersede.id")
+
+    with CpnetSerialServer(
+        root_dir=root_s,
+        endpoint="listen://127.0.0.1:0",
+        host_id_file=host_id,
+    ) as srv_s:
+        port = srv_s.listen_port
+        tr1 = TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+        tr2 = None
+        tr3 = None
+        tr4 = None
+        try:
+            # 9a: Client 1 completes keyex + GETCWD, then stays silently open
+            c1, _, kr1 = _do_keyex(tr1)
+            if c1 is None:
+                print(
+                    f"[-] Step 9: Initial tr1 keyex failed. "
+                    f"Buffer: {repr(kr1)}",
+                    flush=True,
+                )
+                return False
+            r1 = _rpc_sec_bdos(tr1, c1, FNC_EXT_GETCWD, b"\x00")
+            if r1 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Initial tr1 GETCWD failed. "
+                    f"Buffer: {repr(r1)}",
+                    flush=True,
+                )
+                return False
+
+            # Client 2 connects while tr1 is still open (half-open zombie)
+            tr2 = TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            c2, _, kr2 = _do_keyex(tr2)
+            if c2 is None:
+                print(
+                    f"[-] Step 9: Superseding tr2 keyex failed. "
+                    f"Buffer: {repr(kr2)}",
+                    flush=True,
+                )
+                return False
+            r2 = _rpc_sec_bdos(tr2, c2, FNC_EXT_GETCWD, b"\x00")
+            if r2 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Superseding tr2 GETCWD failed. "
+                    f"Buffer: {repr(r2)}",
+                    flush=True,
+                )
+                return False
+
+            # 9b: Stall tr2 mid-header (ENQ -> ACK -> truncated 2-byte header)
+            tr2.write_all(b"\x05")
+            ack2 = tr2.read_exact(1, 2.0)
+            if ack2 != b"\x06":
+                print(
+                    f"[-] Step 9: Expected ACK on tr2 ENQ. "
+                    f"Buffer: {repr(ack2)}",
+                    flush=True,
+                )
+                return False
+            tr2.write_all(b"\x01\x80")
+            time.sleep(0.05)
+
+            # Client 3 supersedes mid-RX tr2; must see ACK (zero leaked NAK)
+            tr3 = RecordingTransport(
+                TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            )
+            c3, _, kr3 = _do_keyex(tr3)
+            if c3 is None:
+                print(
+                    f"[-] Step 9: Mid-RX supersede tr3 keyex failed. "
+                    f"Buffer: {repr((kr3, bytes(tr3.rx_wire[:16])))}",
+                    flush=True,
+                )
+                return False
+            if tr3.rx_wire[:1] != b"\x06":
+                print(
+                    f"[-] Step 9: Leaked byte before ACK on tr3. "
+                    f"Buffer: {repr(bytes(tr3.rx_wire[:16]))}",
+                    flush=True,
+                )
+                return False
+            r3 = _rpc_sec_bdos(tr3, c3, FNC_EXT_GETCWD, b"\x00")
+            if r3 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Mid-RX supersede tr3 GETCWD failed. "
+                    f"Buffer: {repr(r3)}",
+                    flush=True,
+                )
+                return False
+
+            # 9c: Stall tr3 mid-TX (send request, never ACK server response)
+            wire3 = c3.seal(
+                True,
+                SERVER_DID,
+                CLIENT_SID,
+                FNC_SEC_BDOS,
+                bytes([FNC_EXT_GETCWD, 0]),
+            )
+            stall_pkt = CpnetPacket(
+                fmt=FMT_SEC_REQ,
+                did=SERVER_DID,
+                sid=CLIENT_SID,
+                fnc=0,
+                payload=wire3,
+            )
+            if not send_packet(tr3, stall_pkt, timeout=3.0, retries=3):
+                print(
+                    "[-] Step 9: Failed to submit mid-TX stall packet on tr3.",
+                    flush=True,
+                )
+                return False
+            time.sleep(0.08)
+
+            # Client 4 supersedes mid-TX tr3; must not receive tr3's response
+            tr4 = RecordingTransport(
+                TcpClientSocketTransport("127.0.0.1", port, timeout=3.0)
+            )
+            c4, _, kr4 = _do_keyex(tr4)
+            if c4 is None:
+                print(
+                    f"[-] Step 9: Mid-TX supersede tr4 keyex failed. "
+                    f"Buffer: {repr((kr4, bytes(tr4.rx_wire[:16])))}",
+                    flush=True,
+                )
+                return False
+            if tr4.rx_wire[:1] != b"\x06":
+                print(
+                    f"[-] Step 9: Cross-client TX leaked onto tr4. "
+                    f"Buffer: {repr(bytes(tr4.rx_wire[:16]))}",
+                    flush=True,
+                )
+                return False
+            r4 = _rpc_sec_bdos(tr4, c4, FNC_EXT_GETCWD, b"\x00")
+            if r4 != b"\x00/\x00":
+                print(
+                    f"[-] Step 9: Mid-TX supersede tr4 GETCWD failed. "
+                    f"Buffer: {repr(r4)}",
+                    flush=True,
+                )
+                return False
+        finally:
+            for sock_tr in (tr4, tr3, tr2, tr1):
+                if sock_tr is not None:
+                    sock_tr.close()
+
+    print(
+        "[+] Step 9: Stale/half-open idle, mid-RX, and mid-TX clients "
+        "superseded cleanly without bridge restart.",
+        flush=True,
+    )
+    return True
+
+
 def main() -> int:
     t0 = time.monotonic()
     if not step1_build_and_hygiene():
@@ -1011,6 +1174,8 @@ def main() -> int:
         if not step7_git_probe_over_wifi(tmp_dir):
             return 1
         if not step8_gitnext_io_mode_and_resume(tmp_dir):
+            return 1
+        if not step9_stale_half_open_supersede(tmp_dir):
             return 1
 
     elapsed = time.monotonic() - t0
