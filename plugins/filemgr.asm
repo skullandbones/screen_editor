@@ -58,6 +58,9 @@ FENT_FLAGS		EQU	11	; bit0=TAG, bit1=RO, bit2=SYS, bit3=DIR
 FENT_IS_DIR		EQU	8
 FENT_REC_LO		EQU	12	; 16-bit record count
 FENT_KB_LO		EQU	14	; 16-bit KB size
+FENT_LFN_IDX		EQU	16	; 0..107 LFN index (0FFH=none)
+VFS_LFN_MAX		EQU	108	; Matches SE_NEXT DIR_LFN_MAX_ENTRIES
+VFS_LFN_STRIDE		EQU	24	; 23 visible chars + NUL
 
 ;==============================================================================
 ; Action 0: Main Execution
@@ -863,12 +866,20 @@ AUF_INSERT:
 	LD	A,(TMP_FLAGS)
 	LD	(DE),A			; +11: flags
 	INC	DE
-	LD	B,6
 	XOR	A
-AUF_Z6:
-	LD	(DE),A
+	LD	(DE),A			; +12: rec_lo
 	INC	DE
-	DJNZ	AUF_Z6
+	LD	(DE),A			; +13: rec_hi
+	INC	DE
+	LD	(DE),A			; +14: kb_lo
+	INC	DE
+	LD	(DE),A			; +15: kb_hi
+	INC	DE
+	LD	A,0FFH
+	LD	(DE),A			; +16: FENT_LFN_IDX = none
+	INC	DE
+	XOR	A
+	LD	(DE),A			; +17: reserved
 	LD	A,(FILE_COUNT)
 	INC	A
 	LD	(FILE_COUNT),A
@@ -915,6 +926,25 @@ GET_FILE_PTR:
 	ADD	HL,HL			; *16
 	ADD	HL,DE			; *18
 	LD	DE,(CUR_FILE_TBL)
+	ADD	HL,DE
+	POP	DE
+	RET
+
+;------------------------------------------------------------------------------
+; GET_LFN_PTR_A: Input A = index (0..107), Output HL = VFS_LFN_TABLE + A*24
+;------------------------------------------------------------------------------
+GET_LFN_PTR_A:
+	PUSH	DE
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL			; *2
+	LD	D,H
+	LD	E,L			; DE = *2
+	ADD	HL,HL			; *4
+	ADD	HL,DE			; *6
+	ADD	HL,HL			; *12
+	ADD	HL,HL			; *24
+	LD	DE,VFS_LFN_TABLE
 	ADD	HL,DE
 	POP	DE
 	RET
@@ -1013,7 +1043,32 @@ CMP_ENTRIES:
 	JR	Z,CE_EXT
 	CP	2
 	JR	Z,CE_SIZE
-	; Mode 0: Compare 11 bytes (name+ext ascending)
+	; Mode 0: Case-insensitive LFN sort when both entries carry valid LFN
+	LD	A,(IN_VFS_MODE)
+	CP	1
+	JR	NZ,CE_NAME_83
+	LD	IX,(PTR_A)
+	LD	IY,(PTR_B)
+	LD	A,(IX+FENT_LFN_IDX)
+	CP	VFS_LFN_MAX
+	JR	NC,CE_NAME_83
+	LD	B,A
+	LD	A,(IY+FENT_LFN_IDX)
+	CP	VFS_LFN_MAX
+	JR	NC,CE_NAME_83
+	CALL	GET_LFN_PTR_A		; HL = LFN(PTR_B)
+	EX	DE,HL			; DE = LFN(PTR_B)
+	LD	A,B
+	CALL	GET_LFN_PTR_A		; HL = LFN(PTR_A)
+	LD	A,(HL)
+	OR	A
+	JR	Z,CE_NAME_83
+	LD	A,(DE)
+	OR	A
+	JR	Z,CE_NAME_83
+	JR	CE_LFNCMP
+CE_NAME_83:
+	; Mode 0 fallback: Compare 11 bytes (name+ext ascending)
 	LD	HL,(PTR_A)
 	LD	DE,(PTR_B)
 	LD	B,11
@@ -1058,6 +1113,22 @@ CE_MEMCMP:
 	DJNZ	CE_MEMCMP
 	OR	A
 	RET
+
+; Case-insensitive compare null-terminated LFN(DE) vs LFN(HL)
+; Returns CY=1 if LFN(DE) < LFN(HL) (candidate PTR_B precedes PTR_A).
+CE_LFNCMP:
+	LD	A,(HL)
+	CALL	TO_UPPER_A
+	LD	C,A
+	LD	A,(DE)
+	CALL	TO_UPPER_A
+	CP	C
+	RET	NZ
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	JR	CE_LFNCMP
 
 ;==============================================================================
 ; Screen Renderer (80x24 Two-Pane & 120x40 Three-Pane)
@@ -1475,6 +1546,53 @@ RFC_NTAG:
 	LD	A,' '
 	CALL	EMIT_BUDGET_CHAR
 
+	; Display mixed-case LFN on NextCPM VFS Source Pane when available
+	LD	A,(RENDER_PANE_ID)
+	CP	1
+	JR	NZ,RFC_83
+	LD	A,(IN_VFS_MODE)
+	CP	1
+	JR	NZ,RFC_83
+	LD	A,(IX+FENT_LFN_IDX)
+	CP	VFS_LFN_MAX
+	JR	NC,RFC_83
+	CALL	GET_LFN_PTR_A		; HL -> 24B null-terminated LFN
+	LD	A,(HL)
+	OR	A
+	JR	Z,RFC_83
+	LD	B,0
+RFC_LFN_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,RFC_LFN_END
+	CALL	EMIT_BUDGET_CHAR
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	23
+	JR	C,RFC_LFN_LP
+RFC_LFN_END:
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JR	Z,RFC_LFN_DONE
+RFC_LFN_PAD:
+	LD	A,B
+	CP	24
+	JR	NC,RFC_LFN_DIR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	INC	B
+	JR	RFC_LFN_PAD
+RFC_LFN_DIR:
+	LD	DE,STR_LFN_DIR
+	CALL	EMIT_BUDGET_STR
+RFC_LFN_DONE:
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	POP	BC
+	RET
+
+RFC_83:
 	; 8-char filename
 	PUSH	IX
 	POP	HL
@@ -4496,7 +4614,29 @@ SCAN_VFS_DIR:
 	LD	(VFS_PKT+4),HL		; path
 	LD	HL,VIEW_BUF
 	LD	(VFS_PKT+6),HL		; buffer (Far RAM -> bounced)
+	; Enable parallel 24B LFN bounce on NextCPM native VFS (IN_VFS_MODE==1)
+	XOR	A
+	LD	(VFS_USE_LFN),A
+	LD	(VFS_RAW_IDX),A
 	LD	HL,MAX_FILES
+	LD	A,(IS_NEXTCPM)
+	OR	A
+	JR	Z,SVD_NO_LFN_REQ
+	LD	A,(IN_VFS_MODE)
+	CP	1
+	JR	NZ,SVD_NO_LFN_REQ
+	LD	HL,VFS_LFN_TABLE
+	LD	DE,VFS_LFN_TABLE+1
+	LD	BC,(VFS_LFN_MAX * VFS_LFN_STRIDE) - 1
+	LD	(HL),0
+	LDIR
+	LD	A,1
+	LD	(VFS_USE_LFN),A
+	LD	(VFS_PKT+3),A		; VFS_FLAG_LFN (bit 0)
+	LD	HL,VFS_LFN_TABLE
+	LD	(VFS_PKT+12),HL		; LFN buffer (Far RAM -> bounced)
+	LD	HL,VFS_LFN_MAX		; Cap at 108 entries for DIR_LFN_BUF
+SVD_NO_LFN_REQ:
 	LD	(VFS_PKT+8),HL		; buffer_size (max entries)
 	LD	DE,VFS_PKT
 	CALL	HOST_VFS_EXEC
@@ -4508,10 +4648,16 @@ SCAN_VFS_DIR:
 	LD	A,H
 	OR	L
 	JP	Z,SPIN_STOP
+	LD	A,(VFS_USE_LFN)
+	OR	A
+	LD	C,MAX_FILES
+	JR	Z,SVD_MAX_SET
+	LD	C,VFS_LFN_MAX
+SVD_MAX_SET:
 	LD	A,L
-	CP	MAX_FILES
+	CP	C
 	JR	C,SVD_CNT_OK
-	LD	A,MAX_FILES
+	LD	A,C
 SVD_CNT_OK:
 	LD	B,A			; B = remaining 13B records
 	LD	HL,VIEW_BUF		; HL -> current 13B VFS record
@@ -4550,16 +4696,31 @@ SVD_ADD:
 	LD	A,(TMP_FLAGS)
 	LD	(DE),A			; +11: flags
 	INC	DE
-	LD	B,6
 	XOR	A
-SVD_Z6:
-	LD	(DE),A
+	LD	(DE),A			; +12: rec_lo
 	INC	DE
-	DJNZ	SVD_Z6
+	LD	(DE),A			; +13: rec_hi
+	INC	DE
+	LD	(DE),A			; +14: kb_lo
+	INC	DE
+	LD	(DE),A			; +15: kb_hi
+	INC	DE
+	LD	A,(VFS_USE_LFN)
+	OR	A
+	LD	A,0FFH
+	JR	Z,SVD_NO_LIDX
+	LD	A,(VFS_RAW_IDX)
+SVD_NO_LIDX:
+	LD	(DE),A			; +16: FENT_LFN_IDX
+	INC	DE
+	XOR	A
+	LD	(DE),A			; +17: reserved
 	LD	A,(FILE_COUNT)
 	INC	A
 	LD	(FILE_COUNT),A
 SVD_SKIP:
+	LD	HL,VFS_RAW_IDX
+	INC	(HL)
 	CALL	SPIN_TICK_DIV
 	POP	HL
 	LD	DE,13
@@ -4614,16 +4775,7 @@ VPP_AT_END:
 	INC	DE
 VPP_CPY:
 	POP	HL
-	LD	B,8
-VPP_LP:
-	LD	A,(HL)
-	CP	' '
-	JR	Z,VPP_DONE
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	VPP_LP
-VPP_DONE:
+	CALL	WRITE_FNAME_TO_DE
 	XOR	A
 	LD	(DE),A
 	RET
@@ -5313,6 +5465,7 @@ STR_CPN_NOT_1:	DB	"Add CPNET.PRL as RESIDENT in PLUGIN.CFG",0
 STR_CPN_NOT_2:	DB	"to browse and copy CPNET: virtual files",0
 STR_TREE_VFS:	DB	" VFS:U",0
 STR_DIR_TAG:	DB	"      <DIR>    ",0
+STR_LFN_DIR:	DB	"<DIR>",0
 STR_STAT_FLS:	DB	" Tag:",0
 STR_STAT_TAG:	DB	" | ",0
 STR_SPIN_BOX:	DB	" [|]",0
@@ -5565,6 +5718,8 @@ VFS_AVAIL:	DB	0
 CPNET_STATE:	DB	0
 CPNET_UNIT:	DB	1
 VFS_UNIT:	DB	0
+VFS_USE_LFN:	DB	0
+VFS_RAW_IDX:	DB	0
 UI_READY:	DB	0
 SPIN_ACTIVE:	DB	0
 SPIN_IDX:	DB	0
@@ -5584,3 +5739,4 @@ TREE_TABLE	EQU	FM_BSS_BASE
 FILE_TABLE	EQU	TREE_TABLE + (MAX_TREE * 2)
 DST_FILE_TABLE	EQU	FILE_TABLE + (MAX_FILES * FENT_SIZE)
 VIEW_BUF	EQU	DST_FILE_TABLE + (MAX_FILES * FENT_SIZE)
+VFS_LFN_TABLE	EQU	VIEW_BUF + 3072
