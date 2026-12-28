@@ -14,10 +14,14 @@ ZX Spectrum Next CP/M Plus (NextCPM) in headless ZEsarUX:
   6. Invoke TERM.PRL Execute (Enter) with no "GIT2" cache and idle ESP UART:
      verify zero crash (TRAMP_HBIOS safe, Next raster entropy, $133B polling)
      and clean "WiFi host unreachable (run NEXTWIFI CONNECT)" modal.
-  7. Seed valid "GIT2" cache at ((0007H)-9)*256+0xC0 via MKGIT2.COM, relaunch
+  7. Launch 32KB Far RAM IM1TST.PRL inside SE_NEXT.COM: verify NEXT_FAR_IM1_ISR
+     keeps EI active across 32KB execution, wakes HALT on 50Hz VBlank, captures
+     100% of continuously typed keys ("hello123") during busy 32KB loops, and
+     preserves all shadow registers (AF'/BC'/DE'/HL') across IM1 interrupts.
+  8. Seed valid "GIT2" cache at ((0007H)-9)*256+0xC0 via MKGIT2.COM, relaunch
      SE_NEXT.COM + TERM.PRL: verify TRAMP_FAR_PEEK + GIT2 load + ChaCha20
      subkey derivation + encrypted probe fallback + uncorrupted GIT2 (CKGIT2).
-  8. Run TOBTST.COM live on NextCPM executing TERM.PRL's real TERM_OUT_BYTE
+  9. Run TOBTST.COM live on NextCPM executing TERM.PRL's real TERM_OUT_BYTE
      against NextCPM BIOS CONOUT: verify ESC(B never leaks 'B', ESC 7 / ESC 8
      save/restore cursor works via ESC[s/u, and DEC private modes (?25l/h,
      ?2004h, ?1049h, >c, OSC) filter cleanly with zero screen garbage.
@@ -411,6 +415,192 @@ RUN_END:
 """
 
 
+def build_im1tst_asm():
+    """32KB Far RAM plugin verifying 50Hz IM1 key capture & EXX safety."""
+    return r"""
+	ORG	0100H
+	JP	START
+	JP	START
+	JP	START
+
+START:
+	LD	(API_PTR),IX
+	; Verify $0038 patched with JP (0xC3) and IFF2 == 1 (PE)
+	LD	A,(0038H)
+	CP	0C3H
+	JP	NZ,ERR_EI
+	LD	A,I
+	JP	PO,ERR_EI
+
+	LD	HL,STR_RDY
+	CALL	PUTS
+
+	; Verify EI remains active after TRAMP_PUTC returns
+	LD	A,I
+	JP	PO,ERR_EI
+
+	; Load shadow register sentinels (must survive dozens of 50Hz IM1s)
+	LD	A,5AH
+	EX	AF,AF'
+	EXX
+	LD	BC,1234H
+	LD	DE,5678H
+	LD	HL,9ABCH
+	EXX
+
+	XOR	A
+	LD	(CAP_LEN),A
+	LD	(CAP_BUF),A
+	LD	HL,350			; ~7s ceiling at 50Hz VBlank
+LP_FRM:
+	PUSH	HL
+	; Busy compute loop inside 32KB Far RAM (simulates crypto/WiFi RTT)
+	LD	BC,8000
+LP_BSY:
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,LP_BSY
+	HALT				; Must wake on next 50Hz VBlank!
+LP_DRN:
+	CALL	H_CHK_KEY
+	JR	Z,LP_NXT
+	CALL	H_GET_KEY
+	CP	0DH
+	JR	Z,GOT_CR
+	LD	E,A
+	LD	A,(CAP_LEN)
+	CP	16
+	JR	NC,LP_DRN
+	LD	HL,CAP_BUF
+	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	LD	(HL),E
+	INC	HL
+	LD	(HL),0
+	INC	A
+	LD	(CAP_LEN),A
+	JR	LP_DRN
+LP_NXT:
+	POP	HL
+	DEC	HL
+	LD	A,H
+	OR	L
+	JR	NZ,LP_FRM
+	JR	CHK_EXX
+GOT_CR:
+	POP	HL
+
+CHK_EXX:
+	; Verify shadow registers AF'/BC'/DE'/HL' stayed 100% intact
+	EX	AF,AF'
+	CP	5AH
+	JR	NZ,EXX_BAD
+	EX	AF,AF'
+	EXX
+	LD	A,B
+	CP	12H
+	JR	NZ,EXX_BAD2
+	LD	A,C
+	CP	34H
+	JR	NZ,EXX_BAD2
+	LD	A,D
+	CP	56H
+	JR	NZ,EXX_BAD2
+	LD	A,E
+	CP	78H
+	JR	NZ,EXX_BAD2
+	LD	A,H
+	CP	9AH
+	JR	NZ,EXX_BAD2
+	LD	A,L
+	CP	0BCH
+	JR	NZ,EXX_BAD2
+	EXX
+
+	LD	HL,STR_GOT
+	CALL	PUTS
+	LD	HL,CAP_BUF
+	CALL	PUTS
+	LD	HL,STR_EXOK
+	CALL	PUTS
+	CALL	H_GET_KEY
+	XOR	A
+	OR	A
+	RET
+
+EXX_BAD2:
+	EXX
+	JR	EXX_PR
+EXX_BAD:
+	EX	AF,AF'
+EXX_PR:
+	LD	HL,STR_EXBAD
+	CALL	PUTS
+	CALL	H_GET_KEY
+	XOR	A
+	OR	A
+	RET
+
+ERR_EI:
+	LD	HL,STR_NOEI
+	CALL	PUTS
+	CALL	H_GET_KEY
+	XOR	A
+	OR	A
+	RET
+
+PUTS:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CALL	H_PUTC
+	JR	PUTS
+
+H_PUTC:
+	PUSH	HL
+	LD	HL,(API_PTR)
+	PUSH	BC
+	LD	BC,24
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
+	RET
+
+H_GET_KEY:
+	PUSH	HL
+	LD	HL,(API_PTR)
+	PUSH	BC
+	LD	BC,30
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
+	RET
+
+H_CHK_KEY:
+	PUSH	HL
+	LD	HL,(API_PTR)
+	PUSH	BC
+	LD	BC,46
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
+	RET
+
+STR_RDY:	DB	1BH,"[2J",1BH,"[H","IM1_READY",13,10,0
+STR_GOT:	DB	"IM1_GOT:",0
+STR_EXOK:	DB	" EXX_OK",13,10,0
+STR_EXBAD:	DB	"IM1_EXX_BAD",13,10,0
+STR_NOEI:	DB	1BH,"[2J",1BH,"[H","IM1_NO_EI",13,10,0
+
+API_PTR:	DW	0
+CAP_LEN:	DB	0
+CAP_BUF:	DS	20,0
+"""
+
+
 def stage_mmc_image(mmc, z80asm, rebuild=False):
     """Step 1: Prepare workspace-local MMC image with SE_NEXT & TERM.PRL."""
     plugin_files = [
@@ -499,12 +689,42 @@ def stage_mmc_image(mmc, z80asm, rebuild=False):
             )
             helpers.append(com_p)
 
+        # Build 32KB Far RAM IM1TST.PRL via mkprl.py
+        im1_src = build_im1tst_asm()
+        im1_100 = os.path.join(tmp, "im1_100.asm")
+        im1_200 = os.path.join(tmp, "im1_200.asm")
+        im1_b1 = os.path.join(tmp, "im1_100.bin")
+        im1_b2 = os.path.join(tmp, "im1_200.bin")
+        im1_prl = os.path.join(tmp, "IM1TST.PRL")
+        with open(im1_100, "w", encoding="ascii") as fp:
+            fp.write(im1_src)
+        with open(im1_200, "w", encoding="ascii") as fp:
+            fp.write(im1_src.replace("ORG\t0100H", "ORG\t0200H"))
+        subprocess.run(
+            [z80asm, "-b", f"-o={im1_b1}", im1_100],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        subprocess.run(
+            [z80asm, "-b", f"-o={im1_b2}", im1_200],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        mkprl = os.path.join(PROJECT_DIR, "tools", "mkprl.py")
+        subprocess.run(
+            [
+                sys.executable, mkprl, "-n", "IM1TST", "-o", im1_prl,
+                "--size", "32k", "--far", "--modal", im1_b1, im1_b2,
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        helpers.append(im1_prl)
+
         plugin_cfg = os.path.join(tmp, "PLUGIN.CFG")
         with open(plugin_cfg, "wb") as fp:
             fp.write(
                 b"SLOT0=TERM.PRL,DYNAMIC\r\n"
                 b"SLOT1=NEXTFS.PRL,DYNAMIC\r\n"
-                b"SLOT2=\r\nSLOT3=\r\n"
+                b"SLOT2=IM1TST.PRL,DYNAMIC\r\n"
+                b"SLOT3=\r\n"
             )
 
         mtools_run("mmd", "-D", "s", "-i", target, "::/TMSTAGE")
@@ -589,6 +809,7 @@ def run_test(args):
             "MKGIT2.COM",
             "CKGIT2.COM",
             "TOBTST.COM",
+            "IM1TST.PRL",
         ):
             emu.type_line(f"ERASE A:{fname}")
             ok, text = emu.wait_for_prompt(20, poll=1.5)
@@ -734,18 +955,49 @@ def run_test(args):
         if not ok:
             return fail_step(6, "Ctrl+P popup did not reopen after modal",
                              text, emu)
+        print("[+] Step 6: TERM.PRL ran cleanly in 32KB Slots 0..3 with "
+              "idle ESP-01 timeout modal.", flush=True)
+
+        # Step 7: Launch 32KB IM1TST.PRL to verify 50Hz IM1 key capture & EXX
+        print(
+            "[*] Step 7: Verifying 32KB NEXT_FAR_IM1_ISR continuous key "
+            "capture and EXX preservation...",
+            flush=True,
+        )
+        emu.press_key("2")
+        time.sleep(0.5)
+        emu.press_key(13)
+        ok, text = emu.wait_for("IM1_READY", 35, poll=1.5, abort_on=bdos_err)
+        if not ok:
+            return fail_step(7, "IM1TST.PRL did not report IM1_READY",
+                             text, emu)
+        emu.send_ascii([ord(c) for c in "hello123\r"], delay=80)
+        ok, text = emu.wait_for(
+            ["IM1_GOT:hello123", "EXX_OK"], 30, poll=1.5, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(
+                7, "32KB IM1 dropped keys or corrupted shadow regs", text, emu
+            )
+        emu.press_key(13)
+        ok, text = emu.wait_for("TERM", 30, poll=2, abort_on=bdos_err)
+        if not ok:
+            return fail_step(7, "Return from IM1TST.PRL failed", text, emu)
         emu.press_key("q")
         ok, text = emu.wait_for(
             ["SE - Screen Editor", "Max Lines"], 30, poll=2, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(6, "Dismiss Ctrl+P to splash failed", text, emu)
-        print("[+] Step 6: TERM.PRL ran cleanly in 32KB Slots 0..3 with "
-              "idle ESP-01 timeout modal.", flush=True)
-
-        # Step 7: Seed "GIT2" cache via MKGIT2, re-run via Ctrl+P, verify CKGIT2
+            return fail_step(7, "Dismiss Ctrl+P to splash failed", text, emu)
         print(
-            "[*] Step 7: Seeding 'GIT2' cache at 0xE9C0 and verifying "
+            "[+] Step 7: 32KB NEXT_FAR_IM1_ISR captured all 8 continuous "
+            "keys ('hello123') with zero drops and EXX_OK.",
+            flush=True,
+        )
+
+        # Step 8: Seed "GIT2" cache via MKGIT2, re-run via Ctrl+P, verify CKGIT2
+        print(
+            "[*] Step 8: Seeding 'GIT2' cache at 0xE9C0 and verifying "
             "TRAMP_FAR_PEEK + encrypted probe path...",
             flush=True,
         )
@@ -753,21 +1005,21 @@ def run_test(args):
         emu.press_key("q")
         ok, text = emu.wait_for_prompt(30, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "SE_NEXT exit to A> failed", text, emu)
+            return fail_step(8, "SE_NEXT exit to A> failed", text, emu)
         emu.type_line("MKGIT2")
         ok, text = emu.wait_for("GIT2_SET", 20, poll=1.5, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "MKGIT2 failed", text, emu)
+            return fail_step(8, "MKGIT2 failed", text, emu)
 
         emu.type_line("SE_NEXT")
         ok, text = emu.wait_for(
             ["SE - Screen Editor", "Max Lines"], 45, poll=3, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(7, "SE_NEXT relaunch failed", text, emu)
+            return fail_step(8, "SE_NEXT relaunch failed", text, emu)
         ok, text = open_ctrl_p(emu, bdos_err)
         if not ok:
-            return fail_step(7, "Ctrl+P relaunch failed", text, emu)
+            return fail_step(8, "Ctrl+P relaunch failed", text, emu)
         emu.press_key(13)
         ok, text = emu.wait_for(
             ["WiFi host unreachable", "NEXTWIFI CONNECT"],
@@ -775,43 +1027,43 @@ def run_test(args):
         )
         if not ok:
             return fail_step(
-                7, "TERM.PRL GIT2 probe fallback failed", text, emu
+                8, "TERM.PRL GIT2 probe fallback failed", text, emu
             )
         emu.press_key(13)
         ok, text = emu.wait_for("TERM", 30, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "Ctrl+P reopen after GIT2 probe failed",
+            return fail_step(8, "Ctrl+P reopen after GIT2 probe failed",
                              text, emu)
         emu.press_key("q")
         ok, text = emu.wait_for(
             ["SE - Screen Editor", "Max Lines"], 30, poll=2, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(7, "Return to SE_NEXT after GIT2 probe failed",
+            return fail_step(8, "Return to SE_NEXT after GIT2 probe failed",
                              text, emu)
         time.sleep(0.5)
         emu.press_key("q")
         ok, text = emu.wait_for_prompt(30, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "Second SE_NEXT exit to A> failed", text, emu)
+            return fail_step(8, "Second SE_NEXT exit to A> failed", text, emu)
         emu.type_line("CKGIT2")
         ok, text = emu.wait_for("GIT2_OK", 20, poll=1.5, abort_on=bdos_err)
         if not ok:
-            return fail_step(7, "GIT2 cache corrupted by SE_NEXT/TERM.PRL",
+            return fail_step(8, "GIT2 cache corrupted by SE_NEXT/TERM.PRL",
                              text, emu)
-        print("[+] Step 7: TRAMP_FAR_PEEK GIT2 load, encrypted probe "
+        print("[+] Step 8: TRAMP_FAR_PEEK GIT2 load, encrypted probe "
               "fallback, and cache preservation verified.", flush=True)
 
-        # Step 8: Run TOBTST.COM testing TERM.PRL's real TERM_OUT_BYTE filter
+        # Step 9: Run TOBTST.COM testing TERM.PRL's real TERM_OUT_BYTE filter
         print(
-            "[*] Step 8: Testing TERM.PRL's real TERM_OUT_BYTE NextCPM "
+            "[*] Step 9: Testing TERM.PRL's real TERM_OUT_BYTE NextCPM "
             "console filter live on NextCPM BIOS...",
             flush=True,
         )
         emu.type_line("TOBTST")
         ok, text = emu.wait_for("TOB_PASS", 30, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(8, "TOBTST did not reach TOB_PASS", text, emu)
+            return fail_step(9, "TOBTST did not reach TOB_PASS", text, emu)
         if (
             "CS:OK" not in text
             or "SC:Y" not in text
@@ -824,10 +1076,10 @@ def run_test(args):
             or "1049" in text
         ):
             return fail_step(
-                8, "TERM_OUT_BYTE NextCPM filter mismatch", text, emu
+                9, "TERM_OUT_BYTE NextCPM filter mismatch", text, emu
             )
         print(
-            "[+] Step 8: TERM_OUT_BYTE live NextCPM filter verified "
+            "[+] Step 9: TERM_OUT_BYTE live NextCPM filter verified "
             "(CS:OK, SC:Y, PM:CLEAN, alt-screen cleared).",
             flush=True,
         )

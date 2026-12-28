@@ -1218,6 +1218,7 @@ NEXT_ACTIVE_IS_32K:	DB	0	; 1 if active plugin maps Slots 0..3
 ;   (Slot 3 for 4K/8K plugins or Slots 0..3 for 16K/32K plugins) with DI.
 ;------------------------------------------------------------------------------
 TRAMP_NEXTCPM_USERF:
+	DI
 	PUSH AF
 	CALL NEXT_RESTORE_SLOT3_PAGE11
 	POP AF
@@ -1254,6 +1255,7 @@ TNU_RESTORE_SLOT3:
 TNU_MAP_32K:
 	LD A,(PLUGIN_FAR_BANK)
 	CALL NEXT_MAP_SLOTS03_BANK_A
+	EI
 TNU_NO_MAP:
 	POP HL
 	POP DE
@@ -1325,6 +1327,16 @@ NBC_SLOTS03_MODE:
 	LD (NEXT_ACTIVE_IS_32K),A
 	LD A,D				; A = Target Far RAM Bank ID
 	CALL NEXT_MAP_SLOTS03_BANK_A
+	; Patch $0038 (unused PRL header pad 0x38..0xFF) with Slot 5 IM1
+	; bridge and enable EI so NextCPM's 50 Hz VBlank keyboard-scan ISR
+	; keeps firing continuously during 32KB plugin execution.
+	PUSH HL
+	LD A,0C3H
+	LD (0038H),A
+	LD HL,NEXT_FAR_IM1_ISR
+	LD (0039H),HL
+	POP HL
+	EI
 
 NBC_INVOKE:
 	POP BC				; Restore caller BC
@@ -1372,6 +1384,13 @@ NEXT_BNKSEL:
 NBS3_32K:
 	DI
 	CALL NEXT_MAP_SLOTS03_BANK_A
+	; Re-enable IM1 only when mapping the active 32KB plugin bank
+	; (whose $0038 holds JP NEXT_FAR_IM1_ISR; keep DI for peek/poke
+	; of other banks).
+	LD HL,PLUGIN_FAR_BANK
+	CP (HL)
+	JR NZ,NBS3_DONE
+	EI
 	JR NBS3_DONE
 NBS3_HOST:
 	DI
@@ -1379,6 +1398,41 @@ NBS3_HOST:
 	EI
 NBS3_DONE:
 	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_FAR_IM1_ISR: IM1 50Hz VBlank keyboard-scan bridge for 32KB Far plugins
+;
+; Runs in always-mapped Slot 5 (>= 0xA000). Temporarily switches Slots 0..3
+; to TPA Bank 1, invokes NextCPM's native $0038 keyboard-scan ISR (F8AAh),
+; and remaps the active 32KB Far RAM bank. Preserves both main and shadow
+; registers so ChaCha20/X25519 EXX loops are 100% interrupt-safe.
+;------------------------------------------------------------------------------
+NEXT_FAR_IM1_ISR:
+	PUSH AF
+	EX AF,AF'
+	PUSH AF
+	EX AF,AF'
+	EXX
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	EXX
+	CALL NEXT_RESTORE_SLOT3_PAGE11
+	CALL 0038H
+	DI
+	LD A,(PLUGIN_FAR_BANK)
+	CALL NEXT_MAP_SLOTS03_BANK_A
+	EXX
+	POP HL
+	POP DE
+	POP BC
+	EXX
+	EX AF,AF'
+	POP AF
+	EX AF,AF'
+	POP AF
+	EI
 	RET
 
 ;------------------------------------------------------------------------------
