@@ -5034,23 +5034,27 @@ have been resolved and archived.
          `Dst:<D><U>:` headers, `AE_FILE_PANE` bypassed `DISPATCH_ACTIVE_PANE`,
          and `SWAP_SRC_DST_STATE` only swapped 13 CP/M bytes.
     - *Resolution*:
-      - Expanded `SRC_STATE_BLK` and `DST_STATE_BLK` symmetrically to 79 bytes
-        (`PANE_STATE_LEN`), embedding per-pane `VFS_MODE`, `VFS_UNIT`, and
-        64-byte `VFS_PATH` in both panes plus `VFS_DEF_UNIT` for the Tree node
-        (commit `1f8b386`, `FILEMGR.PRL v1.4.11`).
+      - Expanded `SRC_STATE_BLK` and `DST_STATE_BLK` symmetrically to 81 bytes
+        (`PANE_STATE_LEN`), embedding per-pane `VFS_MODE`, `VFS_UNIT`, 64-byte
+        `VFS_PATH`, and independent LFN table pointers (`CUR_LFN_TBL` ->
+        `VFS_LFN_TABLE`, `DST_LFN_TBL` -> `DST_VFS_LFN_TABLE`; BSS raised to
+        `13,056 B` in `plugins/build_plugins.py` and `plugins/PLGCFG.CFG`) plus
+        `VFS_DEF_UNIT` for the Tree node (commits `1f8b386`, `d466d5b`).
       - Added `IS_TARGET_PANE_DST` and `GET_ACTIVE_VFS_MODE` helpers so `[L]og`,
         Tree `Enter`, `TRY_ACTIVATE_CPNET`, and Tree `>` markers target the
         active pane (`Src` or `Dst`) symmetrically without overwriting the peer
-        pane.
+        pane, while both Source and Destination panes render and sort
+        mixed-case NextZXOS Long Filenames independently.
       - Updated `RENDER_ALL` Dest header/status bar to show `Dst:C:/`,
         `Dst:VFS:/`, and `Dst:CPNET:/`, routed File Pane `Enter` through
         `DISPATCH_ACTIVE_PANE`, routed `VFS_COPY_TO_CPM` exits through
         `ACM_RESTORE_EXIT`, and guarded `PARSE_COPY_TARGET` against NextCPM
         BDOS writes to `C:`/`D:`/`M:`.
-      - Extended `tests/test_nextcpm_filemgr.py` Step 4 (commit `9268f39`) on
-        headless ZEsarUX TBBlue NextCPM (`271.71s`, 7/7 PASS) verifying Right
-        Arrow -> `Pane:Dst`, `[L]og C:` -> `Dst:C:/` with `Src:A0:` intact,
-        `Dst:C:/00DIR` descent, and `[X]` swap, plus full RomWBW regression
+      - Extended `tests/test_nextcpm_filemgr.py` (commits `9268f39`, `d466d5b`)
+        on headless ZEsarUX TBBlue NextCPM (`297.78s`, 8/8 PASS) verifying
+        Right Arrow -> `Pane:Dst`, `[L]og C:` -> `Dst:C:/` mixed-case LFN
+        listing/sort with `Src:A0:` intact, `Dst:C:/00DIR` descent, `[X]` swap,
+        LFN subdirectory `00LongDirName` view, and full RomWBW regression
         (`test_filemgr_cpm.py`, `test_filemgr_vfs.py`,
         `test_filemgr_cpnet_emu.py` all PASS).
 
