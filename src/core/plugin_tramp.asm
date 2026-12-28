@@ -1145,12 +1145,18 @@ TRAMP_BDOS:
 
 	IFDEF TARGET_NEXT_CPM
 ;------------------------------------------------------------------------------
+; Active Far RAM Banking State (Slot 5, >= 0xA000, consecutive for 16-bit push)
+;------------------------------------------------------------------------------
+NEXT_CURRENT_SLOT3_FAR_PAGE: DB	0	; Active Slot 3 Far page (4K/8K mode)
+NEXT_ACTIVE_IS_32K:	DB	0	; 1 if active plugin maps Slots 0..3
+
+;------------------------------------------------------------------------------
 ; TRAMP_NEXTCPM_USERF: Host API trampoline for NextCPM BIOS USERF calls
 ;
 ; Purpose:
-;   Executes NextCPM BIOS Function 30 (USERF). In Slot 3 mode, Slots 0..2
-;   and 4..7 remain mapped to CP/M system RAM; no bank switching is needed.
-;   Passes AF, BC, DE, HL cleanly through to NextZXOS.
+;   Executes NextCPM BIOS Function 30 (USERF). Restores TPA Bank 1 before
+;   entering BIOS/NextZXOS with EI, then restores the caller's Far RAM mapping
+;   (Slot 3 for 4K/8K plugins or Slots 0..3 for 16K/32K plugins) with DI.
 ;------------------------------------------------------------------------------
 TRAMP_NEXTCPM_USERF:
 	PUSH AF
@@ -1178,10 +1184,17 @@ TNU_RESTORE_SLOT3:
 	PUSH BC
 	PUSH DE
 	PUSH HL
+	LD A,(NEXT_ACTIVE_IS_32K)
+	OR A
+	JR NZ,TNU_MAP_32K
 	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
 	OR A
 	JR Z,TNU_NO_MAP
 	CALL NEXT_MAP_SLOT3_PAGE_A
+	JR TNU_NO_MAP
+TNU_MAP_32K:
+	LD A,(PLUGIN_FAR_BANK)
+	CALL NEXT_MAP_SLOTS03_BANK_A
 TNU_NO_MAP:
 	POP HL
 	POP DE
@@ -1190,66 +1203,97 @@ TNU_NO_MAP:
 	RET
 
 ;------------------------------------------------------------------------------
-; NEXT_BNKCALL: Execute Far RAM entry point in Next MMU Slot 3 (6000H..7FFFH)
+; NEXT_BNKCALL: Dual-mode Far RAM plugin dispatcher for NextCPM (Slot 5)
+;
+; Purpose:
+;   - 4K/8K plugins (bit 7 of HDR_CAPABILITIES_LO == 0 or sub-allocated):
+;     maps single 8KB page into Slot 3 ($6000..$7FFF), runs relocated at 6100H.
+;   - 16K/32K plugins (BASE_PAGE == 0 and bit 7 of HDR_CAPABILITIES_LO == 1):
+;     maps all 4 8KB pages of Bank A into Slots 0..3 ($0000..$7FFF), executes
+;     natively at 0100H..7FFFH without relocation.
+;   Saves/restores outer (slot3_page, is_32k) on Slot 5 stack for nested calls
+;   (e.g. 32K FILEMGR.PRL -> TRAMP_VFS_EXEC -> 8K NEXTFS.PRL).
 ;------------------------------------------------------------------------------
 NEXT_BNKCALL:
 	DI
-	PUSH BC
-	; Compute physical 8KB page:
-	;   NEXT_FAR_RAM_BASE_PAGE + (A * 4) + (IX_H >> 5)
+	LD HL,(NEXT_CURRENT_SLOT3_FAR_PAGE)
+	PUSH HL				; Save outer (slot3_page, is_32k)
+	PUSH DE				; Preserve caller DE (e.g. VFS_REQ_PKT)
+	PUSH BC				; Preserve caller BC
+
+	LD D,A				; D = Target Far RAM Bank ID (0..11)
 	ADD A,A
 	ADD A,A
-	LD C,A
+	LD C,A				; C = Bank * 4
 	PUSH IX
-	POP HL
+	POP HL				; HL = entry addr (BASE_PAGE+1)*256+off
 	LD A,H
 	RLCA
 	RLCA
 	RLCA
 	AND 07H
 	ADD A,C
-	ADD A,NEXT_FAR_RAM_BASE_PAGE
+	ADD A,NEXT_FAR_RAM_BASE_PAGE	; A = physical 8KB page for entry slot
+	LD C,A				; C = physical 8KB page
 
-	; Adjust entry address HL to Slot 3 ($6000..$7FFF)
-	LD C,A				; C = Physical 8KB page
+	; Map entry page into Slot 3 to check HDR_CAPABILITIES_LO (0x601C)
+	; when H == 1 (dedicated BASE_PAGE == 0 plugin).
+	CALL NEXT_MAP_SLOT3_PAGE_A
+	LD A,H
+	CP 01H
+	JR NZ,NBC_SLOT3_MODE
+	LD A,(0601CH)
+	BIT 7,A
+	JR NZ,NBC_SLOTS03_MODE
+
+NBC_SLOT3_MODE:
+	; 4K/8K plugin: keep Slot 3 mapped, adjust entry HL into $6000..$7FFF
+	LD A,C
+	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
+	XOR A
+	LD (NEXT_ACTIVE_IS_32K),A
 	LD A,H
 	AND 01FH
 	OR 060H
-	LD H,A				; HL = entry address in Slot 3
+	LD H,A
+	JR NBC_INVOKE
 
-	; Map Far Page into MMU Slot 3 ($6000..$7FFF) via NextReg 0x53.
-	; Keep DI while Far RAM is mapped in Slot 3 so NextCPM's 50Hz IM1
-	; ISR cannot restore Bank 1 Page 03 over the active plugin.
-	LD A,C
-	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
-	CALL NEXT_MAP_SLOT3_PAGE_A
-	POP BC
-
-	; Pass IX = PLUGIN_HOST_API, IY = PLUGIN_HOST_API
-	PUSH IY
-	POP IX
-	CALL CALL_HL_IN_SLOT3
-
-	; Preserve return AF from plugin routine
-	DI
-	PUSH AF
+NBC_SLOTS03_MODE:
+	; 16K/32K plugin: map Bank D across Slots 0..3; run natively at IX
 	XOR A
 	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
+	INC A
+	LD (NEXT_ACTIVE_IS_32K),A
+	LD A,D				; A = Target Far RAM Bank ID
+	CALL NEXT_MAP_SLOTS03_BANK_A
+
+NBC_INVOKE:
+	POP BC				; Restore caller BC
+	POP DE				; Restore caller DE
+	PUSH IY
+	POP IX				; Pass IX = IY = PLUGIN_HOST_API
+	CALL CALL_HL_IN_SLOT3
+
+	; Epilogue: restore outer Far state & TPA Bank 1; preserve AF/BC/DE/HL
+	DI
+	EX (SP),HL			; HL = outer state, (SP) = return HL
+	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),HL
+	POP HL				; Restore return HL
 	CALL NEXT_RESTORE_SLOT3_PAGE11
 	EI
-	POP AF
 	RET
 
 CALL_HL_IN_SLOT3:
 	JP (HL)
 
 ;------------------------------------------------------------------------------
-; NEXT_BNKSEL: Switch MMU Slot 3 ($6000..$7FFF) between Host and Far Plugin
+; NEXT_BNKSEL: Switch NextCPM MMU between Host TPA Bank 1 and active Far Plugin
 ;
 ; Purpose:
-;   If A == CPM_USER_BANK, restores host TPA Slot 3 page and enables EI so
-;   host routines/BDOS/BIOS execute safely. Otherwise disables DI and remaps
-;   NEXT_CURRENT_SLOT3_FAR_PAGE into Slot 3 so IM1 cannot unmap the plugin.
+;   If A == CPM_USER_BANK, restores host TPA Bank 1 and enables EI so host
+;   routines/BDOS/BIOS execute safely. Otherwise disables DI and remaps either
+;   Slots 0..3 for Bank A (when NEXT_ACTIVE_IS_32K == 1) or Slot 3 to
+;   NEXT_CURRENT_SLOT3_FAR_PAGE (when NEXT_ACTIVE_IS_32K == 0).
 ;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 NEXT_BNKSEL:
@@ -1257,11 +1301,18 @@ NEXT_BNKSEL:
 	LD HL,CPM_USER_BANK
 	CP (HL)
 	JR Z,NBS3_HOST
+	LD HL,NEXT_ACTIVE_IS_32K
+	BIT 0,(HL)
+	JR NZ,NBS3_32K
 	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
 	OR A
 	JR Z,NBS3_DONE
 	DI
 	CALL NEXT_MAP_SLOT3_PAGE_A
+	JR NBS3_DONE
+NBS3_32K:
+	DI
+	CALL NEXT_MAP_SLOTS03_BANK_A
 	JR NBS3_DONE
 NBS3_HOST:
 	DI
@@ -1269,6 +1320,65 @@ NBS3_HOST:
 	EI
 NBS3_DONE:
 	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_MAP_SLOTS03_BANK_A: Map 32KB Far Bank A into Slots 0..3 ($0000..$7FFF)
+;
+; Runs in Slot 5 (>= $A000, fixed Bank 2 page 0x05) so clearing Port 0x1FFD
+; bit 0 (exiting +3 All-RAM mode to unlock NextRegs 0x50..0x57) is safe.
+; Maps 32 + A*4 + 0..3 into Slots 0..3 and keeps Common Slots 6..7 (06, 07).
+; Preserves AF, BC, DE, HL.
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOTS03_BANK_A:
+	PUSH BC
+	PUSH DE
+	PUSH AF
+	ADD A,A
+	ADD A,A
+	ADD A,NEXT_FAR_RAM_BASE_PAGE
+	LD D,A				; D = base physical 8KB page
+	LD BC,01FFDH
+	XOR A
+	OUT (C),A			; Exit +3 All-RAM mode
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,050H
+	OUT (C),A
+	INC B
+	OUT (C),D			; Slot 0 = P + 0
+	INC D
+	DEC B
+	LD A,051H
+	OUT (C),A
+	INC B
+	OUT (C),D			; Slot 1 = P + 1
+	INC D
+	DEC B
+	LD A,052H
+	OUT (C),A
+	INC B
+	OUT (C),D			; Slot 2 = P + 2
+	INC D
+	DEC B
+	LD A,053H
+	OUT (C),A
+	INC B
+	OUT (C),D			; Slot 3 = P + 3
+	DEC B
+	LD A,056H
+	OUT (C),A
+	INC B
+	LD A,006H			; Slot 6 = Common page 0x06
+	OUT (C),A
+	DEC B
+	LD A,057H
+	OUT (C),A
+	INC B
+	LD A,007H			; Slot 7 = Common page 0x07
+	OUT (C),A
+	POP AF
+	POP DE
+	POP BC
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2350,6 +2460,10 @@ SPSP_COPY_LOOP:
 	RET
 
 LOCAL_STACK_TOP:
+	IFDEF TARGET_NEXT_CPM
+	DS 192
+	ELSE
 	DS 96
+	ENDIF
 LOCAL_STACK:
 
