@@ -75,6 +75,7 @@ FLAG_RX_RLE = 0x04
 RLE_ESC = 0xFF
 OPEN_FLAG_RLE = 0x01
 OPEN_FLAG_FAST_IO = 0x02
+CLOSE_FLAG_KEEP_CRYPTO = 0x01
 
 AUTH_MODE_WHITENED_PASS = 0x01
 AUTH_MODE_SHA256_CHAL = 0x02
@@ -832,7 +833,7 @@ class CpnetTermService:
         if fnc == FNC_TERM_RESIZE:
             return self._handle_resize(sid, payload)
         if fnc == FNC_TERM_CLOSE:
-            return self._handle_close(sid, payload)
+            return self._handle_close(sid, payload, encrypted=encrypted)
         return bytes([TERM_ERR_GENERAL])
 
     def _check_lockout(self, sid: int) -> int:
@@ -1098,7 +1099,29 @@ class CpnetTermService:
         sess.resize(cols=payload[1], rows=payload[2])
         return bytes([TERM_OK])
 
-    def _handle_close(self, sid: int, payload: bytes) -> bytes:
+    def _handle_close(
+        self, sid: int, payload: bytes, encrypted: bool = False
+    ) -> bytes:
+        keep_crypto = (
+            encrypted
+            and len(payload) >= 2
+            and bool(payload[1] & CLOSE_FLAG_KEEP_CRYPTO)
+        )
+        if keep_crypto:
+            sess = self._sessions.get(sid)
+            if sess is not None and sess.session_id == payload[0]:
+                sess.close_pty()
+                sess.authenticated = False
+                sess.username = ""
+                sess.token = b""
+                sess.fast_plain_io = False
+                sess.last_active = time.monotonic()
+                print(
+                    f"[+] [CP/NET-TERM] Closed PTY for session "
+                    f"{sess.session_id} (crypto kept).",
+                    flush=True,
+                )
+            return bytes([TERM_OK])
         sess = self._sessions.pop(sid, None)
         if sess is not None:
             sess.close_pty()
