@@ -259,6 +259,23 @@ def step1_build_and_hygiene() -> bool:
                         flush=True,
                     )
                     return False
+            # Guard against checking CY after X25519_SCALARMULT (FE_CANON
+            # returns CY=1 whenever key MSB < 0x7F, ~99.2% of valid keys).
+            src_nw = os.path.join(
+                REPO_ROOT, "tools", "next_wifi", "nextwifi.asm"
+            )
+            with open(src_nw, "r", encoding="ascii", errors="ignore") as sfp:
+                nw_lines = sfp.readlines()
+            for idx, ln in enumerate(nw_lines):
+                if "CALL" in ln and "X25519_SCALARMULT" in ln:
+                    nxt = nw_lines[idx + 1].strip().upper()
+                    if nxt.startswith(("JP\tC,", "JP C,", "JR\tC,", "JR C,")):
+                        print(
+                            f"[-] Step 1: Forbidden carry branch after "
+                            f"X25519_SCALARMULT at line {idx + 2}: {nxt!r}",
+                            flush=True,
+                        )
+                        return False
             fast_tbl = bytes([
                 122, 124, 128, 130, 135, 139, 143, 117,
                 61, 62, 64, 65, 67, 69, 72, 59,

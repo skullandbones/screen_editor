@@ -475,10 +475,11 @@ DSK_NO_PSK:
 	LD	DE,SEC_CLI_NONCE
 	CALL	CRYPTO_GEN_RAND32	; Writes 32B (covers CLI_NONCE+SRV)
 	; Compute cli_pub = X25519(cli_priv, 9)
+	; Note: X25519_SCALARMULT ends in FE_CANON which leaves CY=1 for
+	; valid keys with MSB < 0x7F; check USER_ABORT only (never CY!).
 	LD	HL,SEC_CLI_PRIV
 	LD	DE,X25519_BASE9
 	CALL	X25519_SCALARMULT
-	JP	C,DSK_FAIL
 	LD	A,(USER_ABORT)
 	OR	A
 	JP	NZ,DSK_FAIL
@@ -556,10 +557,10 @@ DSK_NO_PSK:
 	LDIR
 
 	; Compute shared secret SS = X25519(cli_priv, srv_pub)
+	; Note: FE_CANON leaves CY=1 for normal MSB < 0x7F; check USER_ABORT.
 	LD	HL,SEC_CLI_PRIV
 	LD	DE,SEC_SRV_PUB
 	CALL	X25519_SCALARMULT
-	JP	C,DSK_FAIL
 	LD	A,(USER_ABORT)
 	OR	A
 	JP	NZ,DSK_FAIL
@@ -751,11 +752,12 @@ ESP_ENSURE_AT:
 	JP	ESP_CMD_OK
 
 ESP_EXIT_TRANSPARENT:
-	LD	DE,1100
+	; >1.0s silent guard required around +++ even at 28-29.4MHz video modes
+	LD	DE,1300
 	CALL	NEXT_UART_DELAY_MS
 	LD	HL,AT_CMD_PLUS3
 	CALL	ESP_SEND_STR
-	LD	DE,1100
+	LD	DE,1300
 	CALL	NEXT_UART_DELAY_MS
 	JP	NEXT_UART_DRAIN_RX
 
