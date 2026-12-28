@@ -925,7 +925,9 @@ TVE_CHK_FAR:
 	ELSE
 	CALL 0FFF3H
 	ENDIF
+	IFNDEF TARGET_NEXT_NATIVE
 	EI
+	ENDIF
 
 	CALL VFS_EXEC_REQUEST
 	POP BC				; B = Caller Far RAM bank
@@ -1503,36 +1505,90 @@ NEXT_RESTORE_SLOT3_PAGE11:
 ; NEXT_BNKCALL: Execute Far RAM entry point (IX) in Next MMU Far RAM Bank A
 ;
 ; Purpose:
-;   Saves MMU Slots 0..3 ($0000..$7FFF, NextRegs 0x50..0x53), maps the 4 8KB
-;   pages of Far RAM Bank A into Slots 0..3, invokes (IX), and restores the
-;   original MMU Slots 0..3 before returning to the caller.
+;   Saves MMU Slots 0..3 ($0000..$7FFF, NextRegs 0x50..0x53) on stack (nesting
+;   safe) and snapshots user slots into NEXT_SAVED_MMU_SLOTS at depth 0, maps
+;   the 4 8KB pages of Far RAM Bank A into Slots 0..3, sets IX = IY = Host API,
+;   invokes the entry address via HL, and restores original MMU Slots 0..3.
 ;------------------------------------------------------------------------------
 NEXT_BNKCALL:
-	PUSH AF
-	LD HL,NEXT_SAVED_MMU_SLOTS
+	DI
+	LD (NEXT_BC_TMP_BC),BC
+	LD (NEXT_BC_TMP_DE),DE
+	LD (NEXT_BC_TMP_BNK),A
+
+	; Read current MMU Slots 0..3 into NEXT_BC_CUR_SLOTS & push onto stack
+	LD HL,NEXT_BC_CUR_SLOTS
 	LD D,050H
 	LD E,4
-NBC_SAVE_LOOP:
+NBC_RD_LP:
 	LD BC,NEXT_PORT_REG_SELECT
 	OUT (C),D
-	LD BC,NEXT_PORT_REG_DATA
+	INC B
 	IN A,(C)
 	LD (HL),A
 	INC HL
 	INC D
 	DEC E
-	JR NZ,NBC_SAVE_LOOP
-	POP AF
+	JR NZ,NBC_RD_LP
+
+	LD HL,(NEXT_BC_CUR_SLOTS)
+	PUSH HL
+	LD HL,(NEXT_BC_CUR_SLOTS + 2)
+	PUSH HL
+
+	; Snapshot SE.NEX user Slots 0..3 at outermost call (depth == 0)
+	LD A,(NEXT_BNK_DEPTH)
+	OR A
+	JR NZ,NBC_DEPTH_INC
+	LD HL,NEXT_BC_CUR_SLOTS
+	LD DE,NEXT_SAVED_MMU_SLOTS
+	LD BC,4
+	LDIR
+NBC_DEPTH_INC:
+	LD HL,NEXT_BNK_DEPTH
+	INC (HL)
+
+	; Map target Far RAM bank A into Slots 0..3
+	LD A,(NEXT_BC_TMP_BNK)
 	CALL NEXT_BNKSEL
-	CALL NEXT_CALL_IX
+
+	; Pass IX = IY = PLUGIN_HOST_API and jump to entry (old IX) via HL
+	PUSH IX
+	POP HL
+	PUSH IY
+	POP IX
+	LD BC,(NEXT_BC_TMP_BC)
+	LD DE,(NEXT_BC_TMP_DE)
+	CALL NEXT_CALL_HL
+
+	; Preserve return AF, BC, DE, HL across MMU slot restoration
+	LD (NEXT_BC_TMP_BC),BC
+	LD (NEXT_BC_TMP_DE),DE
+	LD (NEXT_BC_TMP_HL),HL
 	PUSH AF
-	LD A,(CPM_USER_BANK)
-	CALL NEXT_BNKSEL
+	POP HL
+	LD (NEXT_BC_TMP_AF),HL
+
+	LD HL,NEXT_BNK_DEPTH
+	DEC (HL)
+
+	POP HL
+	LD (NEXT_BC_CUR_SLOTS + 2),HL
+	POP HL
+	LD (NEXT_BC_CUR_SLOTS),HL
+	LD HL,NEXT_BC_CUR_SLOTS
+	CALL NBS_WRITE_4SLOTS
+
+	LD HL,(NEXT_BC_TMP_AF)
+	PUSH HL
 	POP AF
+	LD BC,(NEXT_BC_TMP_BC)
+	LD DE,(NEXT_BC_TMP_DE)
+	LD HL,(NEXT_BC_TMP_HL)
 	RET
 
-NEXT_CALL_IX:
-	JP (IX)
+NEXT_CALL_HL:
+	JP (HL)
 
 ;------------------------------------------------------------------------------
 ; NEXT_BNKSEL: Switch Next MMU Slots 0..3 ($0000..$7FFF) to Bank A or User Bank
@@ -1570,26 +1626,44 @@ NBS_MAP_FAR:
 
 NBS_RESTORE_USER:
 	LD HL,NEXT_SAVED_MMU_SLOTS
-	LD D,050H
-	LD E,4
-NBS_REST_LOOP:
-	LD BC,NEXT_PORT_REG_SELECT
-	OUT (C),D
-	LD BC,NEXT_PORT_REG_DATA
-	LD A,(HL)
-	OUT (C),A
-	INC HL
-	INC D
-	DEC E
-	JR NZ,NBS_REST_LOOP
+	CALL NBS_WRITE_4SLOTS
 NBS_DONE:
 	POP HL
 	POP DE
 	POP BC
 	RET
 
+NBS_WRITE_4SLOTS:
+	LD D,050H
+	LD E,4
+NBS_REST_LOOP:
+	LD BC,NEXT_PORT_REG_SELECT
+	OUT (C),D
+	INC B
+	LD A,(HL)
+	OUT (C),A
+	INC HL
+	INC D
+	DEC E
+	JR NZ,NBS_REST_LOOP
+	RET
+
 NEXT_SAVED_MMU_SLOTS:
 	DS 4
+NEXT_BC_CUR_SLOTS:
+	DS 4
+NEXT_BNK_DEPTH:
+	DB 0
+NEXT_BC_TMP_BNK:
+	DB 0
+NEXT_BC_TMP_AF:
+	DW 0
+NEXT_BC_TMP_BC:
+	DW 0
+NEXT_BC_TMP_DE:
+	DW 0
+NEXT_BC_TMP_HL:
+	DW 0
 	ENDIF
 	ENDIF
 
@@ -1652,7 +1726,9 @@ EPMA_ENTRY:
 	ELSE
 	CALL 0FFF9H			; HB_BNKCALL
 	ENDIF
+	IFNDEF TARGET_NEXT_NATIVE
 	EI
+	ENDIF
 	PUSH AF
 	XOR A
 	LD (PLUGIN_IS_FAR_EXEC),A
@@ -1887,8 +1963,8 @@ EPML_SECTORS_DONE:
 	LD C,32
 	CALL BDOS_ENTRY
 
-	; Restore DMA to 0080H
-	LD DE,0080H
+	; Restore default DMA address
+	LD DE,DEFAULT_DMA
 	LD C,26
 	CALL BDOS_ENTRY
 
@@ -1912,8 +1988,8 @@ EPML_FILE_ERR:
 	LD C,32
 	CALL BDOS_ENTRY
 
-	; Restore DMA to 0080H
-	LD DE,0080H
+	; Restore default DMA address
+	LD DE,DEFAULT_DMA
 	LD C,26
 	CALL BDOS_ENTRY
 
@@ -2510,6 +2586,7 @@ SPSP_COPY_LOOP:
 	POP AF
 	RET
 
+	IFNDEF TARGET_NEXT_NATIVE
 LOCAL_STACK_TOP:
 	IFDEF TARGET_NEXT_CPM
 	DS 192
@@ -2517,4 +2594,5 @@ LOCAL_STACK_TOP:
 	DS 96
 	ENDIF
 LOCAL_STACK:
+	ENDIF
 
